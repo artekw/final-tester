@@ -34,4 +34,6 @@ Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każd
 
 Raport: `Dokumenty\FinalTester\raport_<nr naprawy>_<nr seryjny>_<data>.pdf` (otwiera się automatycznie).
 Pojedynczy test: zaznacz w tabeli i dwuklik.
+Przed każdym testem w trybie „Uruchom wszystkie” pojawia się okno Start / Pomiń / Przerwij. Pominięty test ma w raporcie wynik POMINIĘTY i nie zmienia wyniku na negatywny.
+„Uruchom niezaliczone” powtarza tylko testy z błędem, pominięte i niewykonane, a potem generuje raport.
 Sprawdzenie logiki bez sprzętu: `python test_logic.py`.

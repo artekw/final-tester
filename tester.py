@@ -543,6 +543,20 @@ def test_charging(root):
 
 
 # ---------------------------------------------------------------- Raport
+SKIP = "POMINIĘTY"
+
+
+def verdict(results):
+    """Pozytywny, gdy każdy test wykonano lub pominięto, żaden nie ma błędu i co najmniej jeden przeszedł."""
+    oks = [ok for ok, _ in results.values()]
+    return len(results) == len(TESTS) and False not in oks and True in oks
+
+
+def pending(results):
+    """Testy do powtórzenia: z błędem, pominięte i niewykonane."""
+    return [iid for name, iid in TESTS if results.get(name, (None,))[0] is not True]
+
+
 def font_path(bold):
     for p in (r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
               f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'-Bold' if bold else ''}.ttf"):
@@ -564,18 +578,19 @@ def report(info, operator, repair, results):
     with pdf.table(col_widths=(40, 150), first_row_as_headings=False) as t:
         for k, v in rows.items():
             t.row([k, str(v)])
-    passed = all(ok for ok, _ in results.values()) and len(results) == len(TESTS)
+    passed = verdict(results)
+    skipped = [n for n, (ok, _) in results.items() if ok is None]
     pdf.ln(5)
     pdf.set_font("F", "B", 14)
     pdf.set_text_color(0, 140, 0) if passed else pdf.set_text_color(200, 0, 0)
-    pdf.cell(0, 10, f"WYNIK: {'POZYTYWNY' if passed else 'NEGATYWNY'}", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(0, 10, f"WYNIK: {'POZYTYWNY' if passed else 'NEGATYWNY'}" + (f" (pominięto: {', '.join(skipped)})" if skipped else ""), new_x="LMARGIN", new_y="NEXT")
     pdf.set_text_color(0)
     pdf.set_font("F", "", 10)
     with pdf.table(col_widths=(30, 22, 138), text_align="LEFT") as t:
         t.row(["Test", "Wynik", "Szczegóły"])
         for name, _ in TESTS:
             ok, det = results.get(name, (None, "nie wykonano"))
-            t.row([name, {True: "OK", False: "BŁĄD", None: "-"}[ok], det])
+            t.row([name, {True: "OK", False: "BŁĄD", None: SKIP}[ok] if name in results else "-", det])
     name = "_".join(filter(None, (re.sub(r"\W", "", str(v)) for v in (repair, info.get("Nr seryjny") or "")))) or "laptop"
     path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
@@ -613,11 +628,13 @@ class App:
             self.tree.insert("", "end", iid=iid, text=name, values=("-", ""))
         self.tree.tag_configure("ok", background="#cfc")
         self.tree.tag_configure("bad", background="#fcc")
+        self.tree.tag_configure("skip", background="#ffc")
         self.tree.pack(fill="both", expand=True, padx=10, pady=10)
         self.tree.bind("<Double-1>", lambda e: self.run_one(self.tree.focus()))
         b = ttk.Frame(r, padding=10)
         b.pack(fill="x")
         ttk.Button(b, text="Uruchom wszystkie", command=self.run_all).pack(side="left")
+        ttk.Button(b, text="Uruchom niezaliczone", command=lambda: self.run_all(pending(self.results))).pack(side="left", padx=5)
         ttk.Button(b, text="Uruchom zaznaczony",
                    command=lambda: self.run_one(self.tree.focus())).pack(side="left", padx=5)
         ttk.Button(b, text="Generuj raport PDF", command=self.pdf).pack(side="right")
@@ -654,9 +671,35 @@ class App:
         self.results[name] = (ok, det)
         self.tree.item(iid, values=("OK" if ok else "BŁĄD", det), tags=("ok" if ok else "bad",))
 
-    def run_all(self):
-        for _, iid in TESTS:
-            self.run_one(iid)
+    def ask_next(self, iid):
+        """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Bez skrótów klawiszowych,
+        żeby puszczenie klawisza nie trafiło do testu klawiatury."""
+        win = tk.Toplevel(self.root, padx=30, pady=20)
+        win.title("Następny test")
+        win.grab_set()
+        tk.Label(win, text=f"Następny test: {self.tree.item(iid, 'text')}", font=("Segoe UI", 14)).pack()
+        res = {"r": "stop"}
+        b = tk.Frame(win)
+        b.pack(pady=(10, 0))
+        for text, val in (("Start", "run"), ("Pomiń", "skip"), ("Przerwij", "stop")):
+            ttk.Button(b, text=text, takefocus=False,
+                       command=lambda v=val: (res.update(r=v), win.destroy())).pack(side="left", padx=5)
+        self.root.wait_window(win)
+        return res["r"]
+
+    def run_all(self, iids=None):
+        iids = [iid for _, iid in TESTS] if iids is None else iids
+        if not iids:
+            return messagebox.showinfo("Testy", "Wszystkie testy zaliczone.")
+        for iid in iids:
+            a = self.ask_next(iid)
+            if a == "stop":
+                return
+            if a == "skip":
+                self.results[self.tree.item(iid, "text")] = (None, "pominięty przez operatora")
+                self.tree.item(iid, values=(SKIP, "pominięty przez operatora"), tags=("skip",))
+            else:
+                self.run_one(iid)
         self.pdf()
 
     def pdf(self):
