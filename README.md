@@ -13,7 +13,7 @@ python tester.py
 pip install pyinstaller
 pyinstaller --onefile --windowed --name FinalTester tester.py
 ```
-Wynik: `dist\FinalTester.exe`.
+Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każdym pushu (zakładka Actions → build-exe → Artifacts).
 
 ## Testy
 | Test | Co robi | Zaliczony gdy |
