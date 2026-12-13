@@ -3,7 +3,7 @@ import ctypes, datetime, hashlib, io, json, math, multiprocessing as mp, os, re,
 import subprocess, sys, threading, time, wave
 from array import array
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 import cv2, psutil
 from fpdf import FPDF
@@ -394,6 +394,154 @@ def test_touchpad(root):
     return res["r"]
 
 
+# ---------------------------------------------------------------- Dysk
+MAX_DISK_WEAR = 80  # % zużycia SSD (Wear), od tej wartości = BŁĄD
+DISK_PS = ("ConvertTo-Json -InputObject @(Get-PhysicalDisk | % { $r = $_ | Get-StorageReliabilityCounter "
+           "-EA SilentlyContinue; [pscustomobject]@{Nazwa=$_.FriendlyName; Typ=[string]$_.MediaType; "
+           "GB=[math]::Round($_.Size/1GB); Stan=[string]$_.HealthStatus; Wear=$r.Wear; Godziny=$r.PowerOnHours; "
+           "Bledy=$r.ReadErrorsUncorrected} })")
+
+
+def judge_disks(disks):
+    ok, parts = True, []
+    for d in disks:
+        bad = d.get("Stan") != "Healthy" or (d.get("Wear") or 0) >= MAX_DISK_WEAR or (d.get("Bledy") or 0) > 0
+        ok &= not bad
+        extra = "".join(f", {k}" for k, v in ((f"zużycie {d.get('Wear')}%", d.get("Wear")),
+                                              (f"{d.get('Godziny')} godz. pracy", d.get("Godziny")),
+                                              (f"błędy odczytu: {d.get('Bledy')}", d.get("Bledy"))) if v is not None)
+        parts.append(f"{d.get('Nazwa')} ({d.get('Typ')}, {d.get('GB')} GB): stan {d.get('Stan')}{extra}")
+    return ok and bool(disks), "; ".join(parts) or "Nie wykryto dysków"
+
+
+def test_disk(mb=512):
+    try:
+        ok, det = judge_disks(json.loads(ps(DISK_PS) or "[]"))
+    except ValueError:
+        ok, det = False, "Brak danych o dyskach"
+    path, chunk = os.path.join(OUT, "speedtest.tmp"), os.urandom(8 << 20)
+    t = time.perf_counter()
+    with open(path, "wb", buffering=0) as f:
+        for _ in range(mb // 8):
+            f.write(chunk)
+        os.fsync(f.fileno())
+    speed = mb / (time.perf_counter() - t)
+    os.remove(path)
+    # ponytail: odczyt pomijamy - Windows od razu podaje plik z pamięci podręcznej, wynik byłby fikcyjny
+    return ok, f"{det}. Zapis {mb} MB na dysk systemowy: {speed:.0f} MB/s"
+
+
+# ---------------------------------------------------------------- okno z odpytywaniem (USB, ładowanie)
+def poll_dialog(root, title, tick, buttons):
+    """tick(msg, action) co 0,5 s; action = None, wartość przycisku albo 'close'. Zwraca (ok, opis) na koniec."""
+    win = tk.Toplevel(root, padx=30, pady=20)
+    win.title(title)
+    win.grab_set()
+    msg = tk.Label(win, font=("Segoe UI", 14), wraplength=520, justify="center", width=40, height=4)
+    msg.pack()
+    res = {}
+
+    def step(action=None):
+        if "r" in res:
+            return
+        r = tick(msg, action)
+        if r:
+            res["r"] = r
+            win.destroy()
+        elif action is None:
+            root.after(500, step)
+
+    b = tk.Frame(win)
+    b.pack(pady=(10, 0))
+    for text, val in buttons:
+        ttk.Button(b, text=text, command=lambda v=val: step(v)).pack(side="left", padx=5)
+    win.protocol("WM_DELETE_WINDOW", lambda: step("close"))
+    step()
+    root.wait_window(win)
+    return res["r"]
+
+
+# ---------------------------------------------------------------- Porty USB
+def removable():
+    return {p.device for p in psutil.disk_partitions() if "removable" in p.opts}
+
+
+def test_usb(root):
+    n = simpledialog.askinteger("Porty USB", "Ile portów USB ma laptop (z USB-C)?", parent=root,
+                                initialvalue=3, minvalue=1, maxvalue=10)
+    if not n:
+        return False, "Test przerwany"
+    base, st = removable(), {"i": 0, "in": False, "res": []}
+
+    def tick(msg, action):
+        if action == "skip" and not st["in"]:
+            st["res"].append(False)
+            st["i"] += 1
+        elif action == "close":
+            st["res"] += [False] * (n - len(st["res"]))
+            st["in"] = False
+        elif st["in"]:
+            if not removable() - base:
+                st["in"], st["i"] = False, st["i"] + 1
+        elif removable() - base:
+            st["in"] = True
+            st["res"].append(True)
+        if len(st["res"]) >= n and not st["in"]:
+            bad = [str(i + 1) for i, ok in enumerate(st["res"]) if not ok]
+            return not bad, f"Działa {n - len(bad)}/{n} portów" + (f", nie działa: {', '.join(bad)}" if bad else "")
+        msg.configure(text=f"Port {st['i'] + 1}/{n}: wyjmij pendrive" if st["in"] else
+                      f"Włóż pendrive do portu {st['i'] + 1}/{n}")
+
+    return poll_dialog(root, "Test portów USB", tick, [("Port nie działa", "skip")])
+
+
+# ---------------------------------------------------------------- Ładowanie
+CHARGE_PS = ("\"$((gcim Win32_Battery).BatteryStatus) $((gcim -Namespace root/wmi BatteryStatus "
+             "-EA SilentlyContinue).ChargeRate)\"")
+
+
+def charge_state(out, percent):
+    """(True|False|None, opis) z 'BatteryStatus ChargeRate'; None = nie wiadomo."""
+    parts = out.split() + ["", ""]
+    status, rate = int(parts[0]) if parts[0].isdigit() else 0, int(parts[1]) if parts[1].isdigit() else 0
+    if status in (6, 7, 8, 9) or rate > 0:
+        return True, "ładuje" + (f" {rate / 1000:.1f} W" if rate else "")
+    if status == 3 or percent >= 97:
+        return True, "bateria pełna, ładowania nie da się potwierdzić"
+    return None, f"brak potwierdzenia ładowania (status {status or '?'})"
+
+
+def test_charging(root):
+    if psutil.sensors_battery() is None:
+        return False, "Nie wykryto baterii"
+    st = {"phase": "unplug", "t": 0}
+
+    def tick(msg, action):
+        if action:
+            return False, {"unplug": "Nie wykryto odłączenia zasilacza", "plug": "Nie wykryto podłączenia zasilacza",
+                           "wait": "Przerwano"}[st["phase"]]
+        b = psutil.sensors_battery()
+        if st["phase"] == "unplug":
+            msg.configure(text="Odłącz zasilacz")
+            if not b.power_plugged:
+                st["phase"] = "plug"
+        elif st["phase"] == "plug":
+            msg.configure(text="Podłącz zasilacz")
+            if b.power_plugged:
+                st["phase"], st["t"] = "wait", time.time()
+        else:
+            msg.configure(text="Sprawdzam ładowanie…")
+            if time.time() - st["t"] > 5:  # Windows odświeża stan baterii z opóźnieniem
+                ok, det = charge_state(ps(CHARGE_PS), b.percent)
+                if ok is None:
+                    ok = messagebox.askyesno("Ładowanie", "Windows nie potwierdził ładowania.\n\n"
+                                                          "Czy dioda ładowania świeci / ikona baterii pokazuje ładowanie?")
+                    det += f", ocena operatora: {'ładuje' if ok else 'nie ładuje'}"
+                return ok, f"Wykryto odłączenie i podłączenie zasilacza, {det}, naładowanie {b.percent:.0f}%"
+
+    return poll_dialog(root, "Test ładowania", tick, [("Nie wykrywa - błąd", "fail")])
+
+
 # ---------------------------------------------------------------- Raport
 def font_path(bold):
     for p in (r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
@@ -436,8 +584,8 @@ def report(info, operator, repair, results):
 
 # ---------------------------------------------------------------- GUI
 TESTS = [("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"), ("Kamera", "cam"),
-         ("Dźwięk", "snd"), ("Mikrofon", "mic"), ("Bateria", "bat"),
-         ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
+         ("Dźwięk", "snd"), ("Mikrofon", "mic"), ("Porty USB", "usb"), ("Bateria", "bat"),
+         ("Ładowanie", "chg"), ("Dysk", "disk"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
 
 
 class App:
@@ -494,10 +642,12 @@ class App:
             elif iid == "tp": r = test_touchpad(self.root)
             elif iid == "snd": r = test_sound(self.root)
             elif iid == "mic": r = test_mic(self.root)
+            elif iid == "usb": r = test_usb(self.root)
+            elif iid == "chg": r = test_charging(self.root)
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "cam": r = test_camera()
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
-                                 "bat": test_battery}[iid])
+                                 "bat": test_battery, "disk": test_disk}[iid])
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
         ok, det = r

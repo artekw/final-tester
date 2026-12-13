@@ -22,12 +22,16 @@ Wynik: `dist\FinalTester.exe`.
 | Touchpad | Przejechanie po 12 polach, klik lewy/prawy, przewijanie dwoma palcami (odłącz mysz USB) | wszystko wykonane (lub operator zatwierdzi) |
 | Dźwięk | Ton 440 Hz z lewego, potem 660 Hz z prawego głośnika | operator potwierdzi oba kanały bez trzasków |
 | Mikrofon | Nagranie 4 s mowy, pomiar poziomu i odtworzenie | poziom ≥ -40 dBFS (`MIN_MIC_DB`) i operator potwierdzi wyraźne nagranie |
+| Porty USB | Operator podaje liczbę portów i wkłada pendrive po kolei do każdego; program wykrywa włożenie i wyjęcie | wszystkie porty wykryły pendrive |
 | Bateria | Naładowanie, zasilacz, pojemność obecna vs fabryczna i cykle (`powercfg /batteryreport`) | kondycja ≥ 60% (`MIN_HEALTH`) |
 | Ekran | Pełny ekran w kolorach R/G/B/biały/czarny/szary (klik/spacja) | operator potwierdzi brak martwych pikseli |
 | Kamera | Podgląd na żywo, SPACJA = OK, ESC = błąd | jest obraz i operator wcisnął SPACJĘ |
+| Ładowanie | Odłącz i podłącz zasilacz; program wykrywa oba zdarzenia i sprawdza, czy bateria się ładuje (gdy Windows nie potwierdzi, pyta operatora) | wykryte odłączenie, podłączenie i ładowanie (lub pełna bateria) |
+| Dysk | Stan SMART dysków (zdrowie, zużycie SSD, godziny pracy, błędy odczytu) i zapis 512 MB z pomiarem szybkości | stan Healthy, zużycie < 80% (`MAX_DISK_WEAR`), 0 błędów |
 | RAM | Zapis/odczyt do 1 GB wzorcami 55/AA/00/FF, lista modułów | brak błędów wzorców |
 | CPU | 20 s obciążenia wszystkich wątków SHA-256 z weryfikacją wyników | 0 błędów obliczeń |
 | Wi-Fi | Karta, widoczne sieci, SSID, sygnał, internet | karta widzi sieci lub jest połączona |
 
 Raport: `Dokumenty\FinalTester\raport_<nr naprawy>_<nr seryjny>_<data>.pdf` (otwiera się automatycznie).
 Pojedynczy test: zaznacz w tabeli i dwuklik.
+Sprawdzenie logiki bez sprzętu: `python test_logic.py`.
