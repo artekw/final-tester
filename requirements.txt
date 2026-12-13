@@ -1,0 +1,4 @@
+psutil
+opencv-python
+fpdf2>=2.7
+sounddevice
