@@ -1,6 +1,7 @@
 """Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
-import ctypes, datetime, hashlib, json, multiprocessing as mp, os, re, socket
-import subprocess, sys, threading, time
+import ctypes, datetime, hashlib, io, json, math, multiprocessing as mp, os, re, socket
+import subprocess, sys, threading, time, wave
+from array import array
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -223,6 +224,119 @@ def test_keyboard(root):
     return res["r"]
 
 
+# ---------------------------------------------------------------- Bateria
+MIN_HEALTH = 60  # % pojemności fabrycznej, poniżej = BŁĄD
+
+
+def parse_battery(xml):
+    get = lambda tag: [int(v) for v in re.findall(rf"<{tag}>(\d+)</{tag}>", xml)]
+    return sum(get("DesignCapacity")), sum(get("FullChargeCapacity")), get("CycleCount")
+
+
+def test_battery():
+    b = psutil.sensors_battery()
+    if b is None:
+        return False, "Nie wykryto baterii"
+    path = os.path.join(OUT, "battery.xml")
+    run("powercfg", "/batteryreport", "/xml", "/output", path)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            design, full, cycles = parse_battery(f.read())
+    except OSError:
+        design = full = 0
+        cycles = []
+    det = f"Naładowanie {b.percent:.0f}%, zasilacz: {'podłączony' if b.power_plugged else 'odłączony'}"
+    if not design:
+        return True, det + ". Brak danych o zużyciu (powercfg)"
+    health = 100 * full / design
+    return health >= MIN_HEALTH, (f"{det}. Pojemność {full}/{design} mWh = {health:.0f}% fabrycznej"
+                                  f"{f', cykle: {cycles[0]}' if cycles else ''}")
+
+
+# ---------------------------------------------------------------- Dźwięk
+def tone(freq, left, sec=1, rate=44100):
+    a = array("h")
+    for i in range(rate * sec):
+        s = int(12000 * math.sin(2 * math.pi * freq * i / rate))
+        a.extend((s, 0) if left else (0, s))
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(2), w.setsampwidth(2), w.setframerate(rate)
+        w.writeframes(a.tobytes())
+    return buf.getvalue()
+
+
+def test_sound(root):
+    import winsound
+    sounds = [tone(440, True), tone(660, False)]
+    while True:
+        for s in sounds:
+            winsound.PlaySound(s, winsound.SND_MEMORY)
+        ok = messagebox.askyesnocancel(
+            "Dźwięk", "Czy usłyszałeś niski ton z LEWEGO, a potem wyższy z PRAWEGO głośnika, bez trzasków?"
+                      "\n\nTak = OK, Nie = błąd, Anuluj = odtwórz ponownie", parent=root)
+        if ok is not None:
+            return ok, f"Lewy 440 Hz, prawy 660 Hz, ocena operatora: {'OK' if ok else 'błąd'}"
+
+
+# ---------------------------------------------------------------- Touchpad
+def test_touchpad(root):
+    win = tk.Toplevel(root, padx=10, pady=10)
+    win.title("Test touchpada - odłącz mysz USB")
+    win.grab_set()
+    tk.Label(win, text="Przeciągnij palcem po wszystkich polach, kliknij lewym i prawym "
+                       "przyciskiem, przewiń dwoma palcami.").pack()
+    cols, rows, cw, ch = 4, 3, 170, 130
+    cv = tk.Canvas(win, width=cols * cw, height=rows * ch, bg="white", highlightthickness=0)
+    cv.pack(pady=5)
+    cells = {(c, r): cv.create_rectangle(c * cw, r * ch, (c + 1) * cw, (r + 1) * ch, fill="#ddd", outline="white",
+                                         width=3) for c in range(cols) for r in range(rows)}
+    hit, acts = set(), {}
+    names = {"l": "lewy klik", "r": "prawy klik", "s": "przewijanie"}
+    status = tk.Label(win)
+    status.pack()
+
+    def upd():
+        status.configure(text=f"Pola {len(hit)}/{len(cells)}  |  " +
+                              "  ".join(("✔ " if k in acts else "✘ ") + v for k, v in names.items()))
+
+    def move(e):
+        cell = (e.x // cw, e.y // ch)
+        if cell in cells:
+            hit.add(cell)
+            cv.itemconfigure(cells[cell], fill="#4c4")
+        upd()
+
+    def act(k):
+        acts[k] = True
+        upd()
+
+    cv.bind("<Motion>", move)
+    cv.bind("<Button-1>", lambda e: act("l"))
+    cv.bind("<Button-3>", lambda e: act("r"))
+    for ev in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+        cv.bind(ev, lambda e: act("s"))
+    upd()
+    res = {}
+
+    def done(ok=None):
+        missing = [f"{len(cells) - len(hit)} pól"] if len(hit) < len(cells) else []
+        missing += [v for k, v in names.items() if k not in acts]
+        if ok is None:
+            ok = not missing or messagebox.askyesno(
+                "Touchpad", f"Nie sprawdzono: {', '.join(missing)}\n\nUznać test za zaliczony?", parent=win)
+        res["r"] = (ok, "Ruch, klik L/P i przewijanie OK" if not missing else f"Nie sprawdzono: {', '.join(missing)}")
+        win.destroy()
+
+    b = tk.Frame(win)
+    b.pack()
+    ttk.Button(b, text="Zakończ test", command=done).pack(side="left", padx=5)
+    ttk.Button(b, text="Touchpad uszkodzony", command=lambda: done(False)).pack(side="left", padx=5)
+    win.protocol("WM_DELETE_WINDOW", lambda: done(False))
+    root.wait_window(win)
+    return res["r"]
+
+
 # ---------------------------------------------------------------- Raport
 def font_path(bold):
     for p in (r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
@@ -268,8 +382,8 @@ def report(info, operator, results, shot):
 
 
 # ---------------------------------------------------------------- GUI
-TESTS = [("Klawiatura", "kbd"), ("Ekran", "scr"), ("Kamera", "cam"),
-         ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
+TESTS = [("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"), ("Kamera", "cam"),
+         ("Dźwięk", "snd"), ("Bateria", "bat"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
 
 
 class App:
@@ -320,9 +434,12 @@ class App:
         self.root.update()
         try:
             if iid == "kbd": r = test_keyboard(self.root)
+            elif iid == "tp": r = test_touchpad(self.root)
+            elif iid == "snd": r = test_sound(self.root)
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "cam": *r, self.shot = test_camera()
-            else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi}[iid])
+            else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
+                                 "bat": test_battery}[iid])
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
         ok, det = r

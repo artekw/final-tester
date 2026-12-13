@@ -1,6 +1,6 @@
 # Final Tester
 
-Testy końcowe laptopa na Windows: klawiatura, ekran, kamera, RAM, CPU, Wi-Fi + raport PDF.
+Testy końcowe laptopa na Windows: klawiatura, touchpad, ekran, kamera, dźwięk, bateria, RAM, CPU, Wi-Fi + raport PDF.
 
 ## Uruchomienie
 ```
@@ -19,6 +19,9 @@ Wynik: `dist\FinalTester.exe`.
 | Test | Co robi | Zaliczony gdy |
 |---|---|---|
 | Klawiatura | Wizualna klawiatura, wciśnięte klawisze zielenieją | wszystkie wciśnięte (lub operator zatwierdzi brakujące) |
+| Touchpad | Przejechanie po 12 polach, klik lewy/prawy, przewijanie dwoma palcami (odłącz mysz USB) | wszystko wykonane (lub operator zatwierdzi) |
+| Dźwięk | Ton 440 Hz z lewego, potem 660 Hz z prawego głośnika | operator potwierdzi oba kanały bez trzasków |
+| Bateria | Naładowanie, zasilacz, pojemność obecna vs fabryczna i cykle (`powercfg /batteryreport`) | kondycja ≥ 60% (`MIN_HEALTH`) |
 | Ekran | Pełny ekran w kolorach R/G/B/biały/czarny/szary (klik/spacja) | operator potwierdzi brak martwych pikseli |
 | Kamera | Podgląd na żywo, SPACJA = OK, ESC = błąd; zdjęcie trafia do raportu | jest obraz i operator wcisnął SPACJĘ |
 | RAM | Zapis/odczyt do 1 GB wzorcami 55/AA/00/FF, lista modułów | brak błędów wzorców |
