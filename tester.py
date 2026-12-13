@@ -170,25 +170,60 @@ KEYS = [
      ("Alt", "Alt_R", 1.2), ("Ctrl", "Control_R", 1.5), ("←", 37), ("↑", 38), ("↓", 40), ("→", 39)],
     [("Home", 36), ("End", 35), ("PgUp", 33), ("PgDn", 34)],
 ]
-MODS = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Win_L", "Win_R"}
+# Blok numeryczny przy włączonym NumLock: cyfry mają własne kody VK 96-105
+NUMPAD = [
+    [("Num", 144), ("/", 111), ("*", 106), ("-", 109)],
+    [("7", 103), ("8", 104), ("9", 105), ("+", 107)],
+    [("4", 100), ("5", 101), ("6", 102)],
+    [("1", 97), ("2", 98), ("3", 99), ("Enter", "KP_Enter")],  # ponytail: Tk zgłasza Enter z numerycznej jako KP_Enter; jeśli nie, operator zatwierdzi brak
+    [("0", 96, 2), (",", 110)],
+]
+MODS = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Win_L", "Win_R", "KP_Enter"}
 
 
 def test_keyboard(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test klawiatury - naciśnij każdy klawisz")
     win.grab_set()
+    top = tk.Frame(win)
+    top.pack()
+    main, pad = tk.Frame(top), tk.Frame(top)
+    main.pack(side="left", anchor="n")
+    pad.pack(side="left", anchor="n", padx=(15, 0))
+
+    def draw(parent, layout):
+        out = {}
+        for row in layout:
+            f = tk.Frame(parent)
+            f.pack(anchor="w")
+            for lbl, kid, *w in row:
+                lab = tk.Label(f, text=lbl, width=int(4 * (w[0] if w else 1)), height=2,
+                               relief="raised", bg="#ddd", font=("Segoe UI", 10))
+                lab.pack(side="left", padx=2, pady=2)
+                out[kid] = (lbl, lab)
+        return out
+
+    main_keys, pad_keys = draw(main, KEYS), draw(pad, NUMPAD)
     labels = {}
-    for row in KEYS:
-        f = tk.Frame(win)
-        f.pack(anchor="w")
-        for lbl, kid, *w in row:
-            lab = tk.Label(f, text=lbl, width=int(4 * (w[0] if w else 1)), height=2,
-                           relief="raised", bg="#ddd", font=("Segoe UI", 10))
-            lab.pack(side="left", padx=2, pady=2)
-            labels[kid] = (lbl, lab)
+    has_pad = tk.BooleanVar(win, True)
+    hit = set()
+
+    def toggle():
+        labels.clear()
+        labels.update(main_keys)
+        if has_pad.get():
+            labels.update(pad_keys)
+            pad.pack(side="left", anchor="n", padx=(15, 0))
+        else:
+            pad.pack_forget()
+        hit.intersection_update(labels)
+        status.configure(text=f"Przetestowano {len(hit)}/{len(labels)}")
+
+    ttk.Checkbutton(win, text="Klawiatura ma blok numeryczny (włącz NumLock)", variable=has_pad,
+                    command=toggle, takefocus=False).pack(pady=(5, 0))
     status = tk.Label(win, text="")
     status.pack(pady=5)
-    hit = set()
+    toggle()
 
     def key(e):
         kid = e.keysym if e.keysym in MODS else e.keycode
@@ -370,7 +405,7 @@ def font_path(bold):
     raise FileNotFoundError("Brak czcionki TTF z polskimi znakami")
 
 
-def report(info, operator, results, shot):
+def report(info, operator, repair, results, shot):
     pdf = FPDF()
     pdf.add_font("F", "", font_path(False))
     pdf.add_font("F", "B", font_path(True))
@@ -379,7 +414,7 @@ def report(info, operator, results, shot):
     pdf.cell(0, 12, "Raport z testów końcowych laptopa", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("F", "", 10)
     now = datetime.datetime.now()
-    rows = {"Data": now.strftime("%Y-%m-%d %H:%M"), "Operator": operator or "-", **info}
+    rows = {"Data": now.strftime("%Y-%m-%d %H:%M"), "Nr naprawy": repair or "-", "Operator": operator or "-", **info}
     with pdf.table(col_widths=(40, 150), first_row_as_headings=False) as t:
         for k, v in rows.items():
             t.row([k, str(v)])
@@ -399,8 +434,8 @@ def report(info, operator, results, shot):
         pdf.ln(5)
         pdf.cell(0, 8, "Zdjęcie z kamery:", new_x="LMARGIN", new_y="NEXT")
         pdf.image(shot, w=80)
-    serial = re.sub(r"\W", "", str(info.get("Nr seryjny", ""))) or "laptop"
-    path = os.path.join(OUT, f"raport_{serial}_{now:%Y%m%d_%H%M%S}.pdf")
+    name = "_".join(filter(None, (re.sub(r"\W", "", str(v)) for v in (repair, info.get("Nr seryjny") or "")))) or "laptop"
+    path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
     return path
 
@@ -425,6 +460,9 @@ class App:
         ttk.Label(f, text="Operator:").pack(side="left")
         self.op = ttk.Entry(f, width=30)
         self.op.pack(side="left", padx=5)
+        ttk.Label(f, text="Nr naprawy:").pack(side="left", padx=(15, 0))
+        self.repair = ttk.Entry(f, width=20)
+        self.repair.pack(side="left", padx=5)
         self.tree = ttk.Treeview(r, columns=("w", "d"), height=len(TESTS))
         for c, t, w in (("#0", "Test", 100), ("w", "Wynik", 70), ("d", "Szczegóły", 600)):
             self.tree.heading(c, text=t)
@@ -479,7 +517,7 @@ class App:
 
     def pdf(self):
         try:
-            path = report(self.info, self.op.get(), self.results, self.shot)
+            path = report(self.info, self.op.get(), self.repair.get().strip(), self.results, self.shot)
         except Exception as e:
             return messagebox.showerror("Raport", str(e))
         if WIN:

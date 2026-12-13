@@ -18,7 +18,7 @@ Wynik: `dist\FinalTester.exe`.
 ## Testy
 | Test | Co robi | Zaliczony gdy |
 |---|---|---|
-| Klawiatura | Wizualna klawiatura, wciśnięte klawisze zielenieją | wszystkie wciśnięte (lub operator zatwierdzi brakujące) |
+| Klawiatura | Wizualna klawiatura z blokiem numerycznym (do odznaczenia), wciśnięte klawisze zielenieją | wszystkie wciśnięte (lub operator zatwierdzi brakujące) |
 | Touchpad | Przejechanie po 12 polach, klik lewy/prawy, przewijanie dwoma palcami (odłącz mysz USB) | wszystko wykonane (lub operator zatwierdzi) |
 | Dźwięk | Ton 440 Hz z lewego, potem 660 Hz z prawego głośnika | operator potwierdzi oba kanały bez trzasków |
 | Mikrofon | Nagranie 4 s mowy, pomiar poziomu i odtworzenie | poziom ≥ -40 dBFS (`MIN_MIC_DB`) i operator potwierdzi wyraźne nagranie |
@@ -29,5 +29,5 @@ Wynik: `dist\FinalTester.exe`.
 | CPU | 20 s obciążenia wszystkich wątków SHA-256 z weryfikacją wyników | 0 błędów obliczeń |
 | Wi-Fi | Karta, widoczne sieci, SSID, sygnał, internet | karta widzi sieci lub jest połączona |
 
-Raport: `Dokumenty\FinalTester\raport_<nr seryjny>_<data>.pdf` (otwiera się automatycznie).
+Raport: `Dokumenty\FinalTester\raport_<nr naprawy>_<nr seryjny>_<data>.pdf` (otwiera się automatycznie).
 Pojedynczy test: zaznacz w tabeli i dwuklik.
