@@ -279,6 +279,30 @@ def test_sound(root):
             return ok, f"Lewy 440 Hz, prawy 660 Hz, ocena operatora: {'OK' if ok else 'błąd'}"
 
 
+# ---------------------------------------------------------------- Mikrofon
+MIN_MIC_DB = -40  # dBFS (RMS) nagrania z mową, poniżej = mikrofon martwy/wyciszony
+
+
+def level_db(x):
+    return 20 * math.log10(max(float((x.astype("float64") ** 2).mean()) ** 0.5, 1e-9))
+
+
+def test_mic(root, sec=4, rate=44100):
+    import sounddevice as sd
+    messagebox.showinfo("Mikrofon", f"Po kliknięciu OK mów do mikrofonu przez {sec} s "
+                                    "(np. licz na głos). Potem nagranie zostanie odtworzone.", parent=root)
+    rec = sd.rec(sec * rate, samplerate=rate, channels=1, dtype="float32")
+    sd.wait()
+    db = level_db(rec)
+    sd.play(rec, rate)
+    sd.wait()
+    heard = messagebox.askyesno("Mikrofon", f"Poziom nagrania: {db:.0f} dBFS.\n\n"
+                                            "Czy nagranie jest wyraźne, bez szumów i trzasków?", parent=root)
+    return heard and db >= MIN_MIC_DB, (f"Urządzenie: {sd.query_devices(kind='input')['name']}. "
+                                        f"Poziom {db:.0f} dBFS (próg {MIN_MIC_DB}), "
+                                        f"ocena operatora: {'OK' if heard else 'błąd'}")
+
+
 # ---------------------------------------------------------------- Touchpad
 def test_touchpad(root):
     win = tk.Toplevel(root, padx=10, pady=10)
@@ -383,7 +407,8 @@ def report(info, operator, results, shot):
 
 # ---------------------------------------------------------------- GUI
 TESTS = [("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"), ("Kamera", "cam"),
-         ("Dźwięk", "snd"), ("Bateria", "bat"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
+         ("Dźwięk", "snd"), ("Mikrofon", "mic"), ("Bateria", "bat"),
+         ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
 
 
 class App:
@@ -436,6 +461,7 @@ class App:
             if iid == "kbd": r = test_keyboard(self.root)
             elif iid == "tp": r = test_touchpad(self.root)
             elif iid == "snd": r = test_sound(self.root)
+            elif iid == "mic": r = test_mic(self.root)
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "cam": *r, self.shot = test_camera()
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
