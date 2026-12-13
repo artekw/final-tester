@@ -120,12 +120,10 @@ def test_camera():
     cam.release()
     cv2.destroyAllWindows()
     if frame is None:
-        return False, "Brak obrazu z kamery", None
-    shot = os.path.join(OUT, "kamera.jpg")
-    cv2.imwrite(shot, frame)
+        return False, "Brak obrazu z kamery"
     h, w = frame.shape[:2]
     return key == 32, f"Rozdzielczość {w}x{h}, odebrano {n} klatek, ocena operatora: " + \
-        ("OK" if key == 32 else "błąd"), shot
+        ("OK" if key == 32 else "błąd")
 
 
 # ---------------------------------------------------------------- Ekran
@@ -405,7 +403,7 @@ def font_path(bold):
     raise FileNotFoundError("Brak czcionki TTF z polskimi znakami")
 
 
-def report(info, operator, repair, results, shot):
+def report(info, operator, repair, results):
     pdf = FPDF()
     pdf.add_font("F", "", font_path(False))
     pdf.add_font("F", "B", font_path(True))
@@ -430,10 +428,6 @@ def report(info, operator, repair, results, shot):
         for name, _ in TESTS:
             ok, det = results.get(name, (None, "nie wykonano"))
             t.row([name, {True: "OK", False: "BŁĄD", None: "-"}[ok], det])
-    if shot and os.path.exists(shot):
-        pdf.ln(5)
-        pdf.cell(0, 8, "Zdjęcie z kamery:", new_x="LMARGIN", new_y="NEXT")
-        pdf.image(shot, w=80)
     name = "_".join(filter(None, (re.sub(r"\W", "", str(v)) for v in (repair, info.get("Nr seryjny") or "")))) or "laptop"
     path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
@@ -451,7 +445,7 @@ class App:
         os.makedirs(OUT, exist_ok=True)
         self.root = r = tk.Tk()
         r.title("Final Tester")
-        self.results, self.shot = {}, None
+        self.results = {}
         self.info = sysinfo()
         info = "\n".join(f"{k}: {v}" for k, v in self.info.items())
         ttk.Label(r, text=info, justify="left", padding=10).pack(anchor="w")
@@ -501,7 +495,7 @@ class App:
             elif iid == "snd": r = test_sound(self.root)
             elif iid == "mic": r = test_mic(self.root)
             elif iid == "scr": r = test_screen(self.root)
-            elif iid == "cam": *r, self.shot = test_camera()
+            elif iid == "cam": r = test_camera()
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
                                  "bat": test_battery}[iid])
         except Exception as e:
@@ -517,7 +511,7 @@ class App:
 
     def pdf(self):
         try:
-            path = report(self.info, self.op.get(), self.repair.get().strip(), self.results, self.shot)
+            path = report(self.info, self.op.get(), self.repair.get().strip(), self.results)
         except Exception as e:
             return messagebox.showerror("Raport", str(e))
         if WIN:

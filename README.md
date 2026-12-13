@@ -24,7 +24,7 @@ Wynik: `dist\FinalTester.exe`.
 | Mikrofon | Nagranie 4 s mowy, pomiar poziomu i odtworzenie | poziom ≥ -40 dBFS (`MIN_MIC_DB`) i operator potwierdzi wyraźne nagranie |
 | Bateria | Naładowanie, zasilacz, pojemność obecna vs fabryczna i cykle (`powercfg /batteryreport`) | kondycja ≥ 60% (`MIN_HEALTH`) |
 | Ekran | Pełny ekran w kolorach R/G/B/biały/czarny/szary (klik/spacja) | operator potwierdzi brak martwych pikseli |
-| Kamera | Podgląd na żywo, SPACJA = OK, ESC = błąd; zdjęcie trafia do raportu | jest obraz i operator wcisnął SPACJĘ |
+| Kamera | Podgląd na żywo, SPACJA = OK, ESC = błąd | jest obraz i operator wcisnął SPACJĘ |
 | RAM | Zapis/odczyt do 1 GB wzorcami 55/AA/00/FF, lista modułów | brak błędów wzorców |
 | CPU | 20 s obciążenia wszystkich wątków SHA-256 z weryfikacją wyników | 0 błędów obliczeń |
 | Wi-Fi | Karta, widoczne sieci, SSID, sygnał, internet | karta widzi sieci lub jest połączona |
