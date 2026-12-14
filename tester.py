@@ -271,8 +271,8 @@ def test_keyboard(root):
         if ok is None:
             ok = not missing or messagebox.askyesno(
                 "Klawiatura", f"Nie wciśnięto: {', '.join(missing)}\n\nUznać test za zaliczony?", parent=win)
-        res["r"] = (ok, f"Działa {len(hit)}/{len(labels)} klawiszy" +
-                    (f". Nie wciśnięto: {', '.join(missing)}" if missing else ""))
+        res["r"] = (ok, "Działa" if ok else
+                    f"Nie działają: {', '.join(missing)}" if missing else "Nie działa")
         win.destroy()
 
     b = tk.Frame(win)
