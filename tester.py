@@ -322,19 +322,22 @@ def level_db(x):
     return 20 * math.log10(max(float((x.astype("float64") ** 2).mean()) ** 0.5, 1e-9))
 
 
-def test_mic(root, sec=4, rate=44100):
+def test_mic(root, rate=44100):
     import sounddevice as sd
-    messagebox.showinfo("Mikrofon", f"Po kliknięciu OK mów do mikrofonu przez {sec} s "
-                                    "(np. licz na głos). Potem nagranie zostanie odtworzone.", parent=root)
-    rec = sd.rec(sec * rate, samplerate=rate, channels=1, dtype="float32")
-    sd.wait()
-    db = level_db(rec)
-    sd.play(rec, rate)
-    sd.wait()
-    heard = messagebox.askyesno("Mikrofon", f"Poziom nagrania: {db:.0f} dBFS.\n\n"
-                                            "Czy nagranie jest wyraźne, bez szumów i trzasków?", parent=root)
+    peak = [-200.0]
+
+    def loop(indata, outdata, frames, t, status):
+        outdata[:] = indata  # mikrofon -> oba głośniki na żywo
+        peak[0] = max(peak[0], level_db(indata))
+
+    with sd.Stream(samplerate=rate, channels=(1, 2), dtype="float32", callback=loop):
+        heard = messagebox.askyesno(
+            "Mikrofon", "Mów do mikrofonu, głos jest na żywo podawany na głośniki.\n"
+                        "(Przy sprzężeniu ścisz głośniki.)\n\n"
+                        "Czy słychać głos wyraźnie, bez szumów i trzasków?\n\nTak = OK, Nie = błąd", parent=root)
+    db = peak[0]
     return heard and db >= MIN_MIC_DB, (f"Urządzenie: {sd.query_devices(kind='input')['name']}. "
-                                        f"Poziom {db:.0f} dBFS (próg {MIN_MIC_DB}), "
+                                        f"Szczytowy poziom {db:.0f} dBFS (próg {MIN_MIC_DB}), "
                                         f"ocena operatora: {'OK' if heard else 'błąd'}")
 
 
