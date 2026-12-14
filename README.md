@@ -33,9 +33,10 @@ Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każd
 | Wi-Fi | Karta, widoczne sieci, SSID, sygnał, internet | karta widzi sieci lub jest połączona |
 | LAN | Wykrywa przewodową kartę sieciową, czeka na podłączenie kabla, podaje prędkość linku i czy DHCP przydzielił adres (czeka do 10 s, sam adres nie trafia do raportu) | jest link na porcie LAN |
 
-Raport: `Dokumenty\FinalTester\raport_<nr naprawy, a gdy go brak nr seryjny>_<data>.pdf` (otwiera się automatycznie).
-Wybór testów: kliknij ☑/☐ w kolumnie „Wybór” (nagłówek = wszystkie/żaden). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `Dokumenty\FinalTester\wybrane_testy.json`.
+Raport: `FinalTester Raporty\raport_<nr naprawy, a gdy go brak nr seryjny>_<data>.pdf` w folderze obok FinalTester.exe (otwiera się automatycznie).
+Wybór testów: kliknij ☑/☐ w kolumnie „Wybór” (nagłówek = wszystkie/żaden). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `FinalTester Raporty\wybrane_testy.json`.
 Pojedynczy test: zaznacz w tabeli i dwuklik.
 Przed każdym testem w trybie „Uruchom wybrane” pojawia się okno Start / Pomiń / Przerwij. Pominięty test ma w raporcie wynik POMINIĘTY i nie zmienia wyniku na negatywny.
 „Uruchom niezaliczone” powtarza tylko wybrane testy z błędem, pominięte i niewykonane, a potem generuje raport.
+Na laptopie nie zostają pliki z testów: raport baterii i plik próbny dysku są kasowane od razu, nagranie z mikrofonu jest tylko w pamięci.
 Sprawdzenie logiki bez sprzętu: `python test_logic.py`.

@@ -1,13 +1,16 @@
 """Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
 import ctypes, datetime, hashlib, json, math, multiprocessing as mp, os, re, socket
-import subprocess, sys, threading, time
+import subprocess, sys, tempfile, threading, time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
 import cv2, psutil
 from fpdf import FPDF
 
-OUT = os.path.join(os.path.expanduser("~"), "Documents", "FinalTester")
+# raporty obok FinalTester.exe (przy --onefile __file__ wskazuje folder tymczasowy, więc sys.executable)
+OUT = os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)),
+                   "FinalTester Raporty")
+TMP = tempfile.gettempdir()  # pliki robocze na dysku systemowym, nie na pendrive z programem
 WIN = sys.platform == "win32"
 
 
@@ -296,7 +299,7 @@ def test_battery():
     b = psutil.sensors_battery()
     if b is None:
         return False, "Nie wykryto baterii"
-    path = os.path.join(OUT, "battery.xml")
+    path = os.path.join(TMP, "battery.xml")
     run("powercfg", "/batteryreport", "/xml", "/output", path)
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -304,6 +307,9 @@ def test_battery():
     except OSError:
         design = full = 0
         cycles = []
+    finally:
+        if os.path.exists(path):
+            os.remove(path)  # bez śladów na laptopie
     det = f"Naładowanie {b.percent:.0f}%, zasilacz: {'podłączony' if b.power_plugged else 'odłączony'}"
     if not design:
         return True, det + ". Brak danych o zużyciu (powercfg)"
@@ -439,14 +445,17 @@ def test_disk(mb=512):
         ok, det = judge_disks(json.loads(ps(DISK_PS) or "[]"))
     except ValueError:
         ok, det = False, "Brak danych o dyskach"
-    path, chunk = os.path.join(OUT, "speedtest.tmp"), os.urandom(8 << 20)
+    path, chunk = os.path.join(TMP, "speedtest.tmp"), os.urandom(8 << 20)
     t = time.perf_counter()
-    with open(path, "wb", buffering=0) as f:
-        for _ in range(mb // 8):
-            f.write(chunk)
-        os.fsync(f.fileno())
-    speed = mb / (time.perf_counter() - t)
-    os.remove(path)
+    try:
+        with open(path, "wb", buffering=0) as f:
+            for _ in range(mb // 8):
+                f.write(chunk)
+            os.fsync(f.fileno())
+        speed = mb / (time.perf_counter() - t)
+    finally:
+        if os.path.exists(path):
+            os.remove(path)  # także gdy zapis się nie uda (np. pełny dysk)
     # ponytail: odczyt pomijamy - Windows od razu podaje plik z pamięci podręcznej, wynik byłby fikcyjny
     return ok, f"{det}. Zapis {mb} MB na dysk systemowy: {speed:.0f} MB/s"
 
