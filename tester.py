@@ -771,8 +771,8 @@ class App:
         self.tree.item(iid, tags=("ok" if ok else "bad",))
 
     def ask_next(self, iid):
-        """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Bez skrótów klawiszowych,
-        żeby puszczenie klawisza nie trafiło do testu klawiatury."""
+        """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Enter/Spacja = Start, ale dopiero
+        przy puszczeniu klawisza, żeby puszczenie nie trafiło do testu klawiatury."""
         win = tk.Toplevel(self.root, padx=30, pady=20)
         win.title("Następny test")
         win.grab_set()
@@ -781,8 +781,15 @@ class App:
         b = tk.Frame(win)
         b.pack(pady=(10, 0))
         for text, val in (("Start", "run"), ("Pomiń", "skip"), ("Przerwij", "stop")):
-            ttk.Button(b, text=text, takefocus=False,
-                       command=lambda v=val: (res.update(r=v), win.destroy())).pack(side="left", padx=5)
+            btn = ttk.Button(b, text=text, takefocus=False,
+                             command=lambda v=val: (res.update(r=v), win.destroy()))
+            btn.pack(side="left", padx=5)
+            btn.bind("<space>", lambda e: "break")  # ttk odpala przycisk już przy wciśnięciu
+            if val == "run":
+                start = btn
+        for k in ("<KeyRelease-Return>", "<KeyRelease-KP_Enter>", "<KeyRelease-space>"):
+            win.bind(k, lambda e: start.invoke())
+        start.focus_force()
         self.root.wait_window(win)
         return res["r"]
 
