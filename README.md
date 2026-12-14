@@ -38,4 +38,5 @@ Wybór testów: kliknij ☑/☐ w kolumnie „Wybór” (nagłówek = wszystkie/
 Pojedynczy test: zaznacz w tabeli i dwuklik.
 Przed każdym testem w trybie „Uruchom wybrane” pojawia się okno Start / Pomiń / Przerwij. Pominięty test ma w raporcie wynik POMINIĘTY i nie zmienia wyniku na negatywny.
 „Uruchom niezaliczone” powtarza tylko wybrane testy z błędem, pominięte i niewykonane, a potem generuje raport.
+Na laptopie nie zostają pliki z testów: raport baterii i plik próbny dysku są kasowane od razu, nagranie z mikrofonu jest tylko w pamięci.
 Sprawdzenie logiki bez sprzętu: `python test_logic.py`.

@@ -292,6 +292,9 @@ def test_battery():
     except OSError:
         design = full = 0
         cycles = []
+    finally:
+        if os.path.exists(path):
+            os.remove(path)  # bez śladów na laptopie
     det = f"Naładowanie {b.percent:.0f}%, zasilacz: {'podłączony' if b.power_plugged else 'odłączony'}"
     if not design:
         return True, det + ". Brak danych o zużyciu (powercfg)"
@@ -429,12 +432,15 @@ def test_disk(mb=512):
         ok, det = False, "Brak danych o dyskach"
     path, chunk = os.path.join(TMP, "speedtest.tmp"), os.urandom(8 << 20)
     t = time.perf_counter()
-    with open(path, "wb", buffering=0) as f:
-        for _ in range(mb // 8):
-            f.write(chunk)
-        os.fsync(f.fileno())
-    speed = mb / (time.perf_counter() - t)
-    os.remove(path)
+    try:
+        with open(path, "wb", buffering=0) as f:
+            for _ in range(mb // 8):
+                f.write(chunk)
+            os.fsync(f.fileno())
+        speed = mb / (time.perf_counter() - t)
+    finally:
+        if os.path.exists(path):
+            os.remove(path)  # także gdy zapis się nie uda (np. pełny dysk)
     # ponytail: odczyt pomijamy - Windows od razu podaje plik z pamięci podręcznej, wynik byłby fikcyjny
     return ok, f"{det}. Zapis {mb} MB na dysk systemowy: {speed:.0f} MB/s"
 
