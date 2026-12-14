@@ -31,4 +31,7 @@ assert tester.lan_link(st, ad, ["Ethernet"]) == ("Ethernet", 1000, None)
 ad["Ethernet"].append(N(family=socket.AF_INET, address="192.168.1.5"))
 assert tester.lan_link(st, ad, ["Ethernet"])[2] == "192.168.1.5"
 assert tester.lan_link({"Ethernet": N(isup=False, speed=0)}, {}, ["Ethernet"]) is None
+assert tester.wifi_nets("SSID 1 : Dom\n    Network type : Infrastructure\nSSID 2 : Biuro\n") == 2
+assert tester.wifi_nets("Network shell commands need location permission to access WLAN information. "
+                        "ms-settings:privacy-location") is None
 print("OK")

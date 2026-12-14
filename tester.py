@@ -88,13 +88,28 @@ def test_cpu(sec=20):
 
 
 # ---------------------------------------------------------------- Wi-Fi
+def wifi_nets(out):
+    """Liczba sieci z 'netsh wlan show networks'; None gdy Windows blokuje dostęp (lokalizacja)."""
+    n = len(re.findall(r"^SSID \d+", out, re.M))
+    return None if not n and re.search(r"privacy-location|location permission|lokalizacj", out, re.I) else n
+
+
 def test_wifi():
     if WIN and ps("(Get-NetAdapter -Physical | ? NdisPhysicalMedium -eq 9 | measure).Count") in ("", "0"):
         return False, "Nie wykryto karty Wi-Fi"
+    nets = wifi_nets(run("netsh", "wlan", "show", "networks"))
+    if nets is None:  # Win11 24H2+: netsh/WLAN API wymaga zgody na lokalizację
+        os.startfile("ms-settings:privacy-location")
+        for _ in range(60):  # operator ma minutę na włączenie lokalizacji
+            time.sleep(1)
+            if (nets := wifi_nets(run("netsh", "wlan", "show", "networks"))) is not None:
+                break
+        else:
+            return False, ("Windows blokuje skanowanie Wi-Fi: włącz Ustawienia > Prywatność > Lokalizacja "
+                           "(także 'Zezwalaj aplikacjom klasycznym na dostęp do lokalizacji') i powtórz test")
     iface = run("netsh", "wlan", "show", "interfaces")
     ssid = re.search(r"^\s*SSID\s*:\s*(.+)$", iface, re.M)
     sig = re.search(r"(\d+)%", iface)
-    nets = len(re.findall(r"^SSID \d+", run("netsh", "wlan", "show", "networks"), re.M))
     try:
         socket.create_connection(("8.8.8.8", 53), 3).close()
         net = True
