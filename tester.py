@@ -457,7 +457,8 @@ def poll_dialog(root, title, tick, buttons):
         ttk.Button(b, text=text, command=lambda v=val: step(v)).pack(side="left", padx=5)
     win.protocol("WM_DELETE_WINDOW", lambda: step("close"))
     step()
-    root.wait_window(win)
+    if "r" not in res:  # wynik już przy pierwszym sprawdzeniu (np. kabel LAN wpięty) = okno już zamknięte
+        root.wait_window(win)
     return res["r"]
 
 
