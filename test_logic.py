@@ -1,10 +1,10 @@
 """Szybki test logiki bez sprzętu: python test_logic.py"""
-import io, wave
+import os
 import tester
 
 assert tester.parse_battery("<DesignCapacity>50000</DesignCapacity><FullChargeCapacity>41000</FullChargeCapacity>"
                             "<CycleCount>312</CycleCount>") == (50000, 41000, [312])
-assert wave.open(io.BytesIO(tester.tone(440, True))).getnchannels() == 2
+assert os.path.isfile(tester.AUDIO)
 assert tester.judge_disks([{"Stan": "Healthy", "Wear": 3, "Bledy": 0}])[0]
 assert not tester.judge_disks([{"Stan": "Healthy", "Wear": tester.MAX_DISK_WEAR}])[0]
 assert not tester.judge_disks([{"Stan": "Warning"}])[0] and not tester.judge_disks([])[0]

@@ -1,7 +1,6 @@
 """Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
-import ctypes, datetime, hashlib, io, json, math, multiprocessing as mp, os, re, socket
-import subprocess, sys, threading, time, wave
-from array import array
+import ctypes, datetime, hashlib, json, math, multiprocessing as mp, os, re, socket
+import subprocess, sys, threading, time
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -299,29 +298,20 @@ def test_battery():
 
 
 # ---------------------------------------------------------------- Dźwięk
-def tone(freq, left, sec=1, rate=44100):
-    a = array("h")
-    for i in range(rate * sec):
-        s = int(12000 * math.sin(2 * math.pi * freq * i / rate))
-        a.extend((s, 0) if left else (0, s))
-    buf = io.BytesIO()
-    with wave.open(buf, "wb") as w:
-        w.setnchannels(2), w.setsampwidth(2), w.setframerate(rate)
-        w.writeframes(a.tobytes())
-    return buf.getvalue()
+AUDIO = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "audioLR.mp3")
 
 
 def test_sound(root):
-    import winsound
-    sounds = [tone(440, True), tone(660, False)]
-    while True:
-        for s in sounds:
-            winsound.PlaySound(s, winsound.SND_MEMORY)
-        ok = messagebox.askyesnocancel(
-            "Dźwięk", "Czy usłyszałeś niski ton z LEWEGO, a potem wyższy z PRAWEGO głośnika, bez trzasków?"
-                      "\n\nTak = OK, Nie = błąd, Anuluj = odtwórz ponownie", parent=root)
-        if ok is not None:
-            return ok, f"Lewy 440 Hz, prawy 660 Hz, ocena operatora: {'OK' if ok else 'błąd'}"
+    mci = lambda cmd: ctypes.windll.winmm.mciSendStringW(cmd, None, 0, None)
+    mci(f'open "{AUDIO}" type mpegvideo alias snd')
+    mci("play snd repeat")
+    try:
+        ok = messagebox.askyesno(
+            "Dźwięk", "Odtwarzam próbkę w pętli (lewy / prawy kanał).\n\n"
+                      "Czy dźwięk jest słyszalny z OBU głośników, bez trzasków?\n\nTak = OK, Nie = błąd", parent=root)
+    finally:
+        mci("close snd")
+    return ok, f"Próbka audioLR.mp3 w pętli, ocena operatora: {'OK' if ok else 'błąd'}"
 
 
 # ---------------------------------------------------------------- Mikrofon
