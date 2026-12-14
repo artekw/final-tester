@@ -107,18 +107,30 @@ def test_wifi():
 
 
 # ---------------------------------------------------------------- Kamera
-def test_camera():
+def test_camera(root):
+    # opencv-python-headless nie ma imshow, podgląd w oknie tkinter
     cam = cv2.VideoCapture(0, cv2.CAP_DSHOW if WIN else cv2.CAP_ANY)
-    frame, n, key = None, 0, -1
-    while cam.isOpened() and key not in (27, 32):
+    win = tk.Toplevel(root)
+    win.title("Kamera: SPACJA = obraz OK, ESC = blad")
+    lab = tk.Label(win)
+    lab.pack()
+    st = {"key": -1}
+    for ev, k in (("<space>", 32), ("<Escape>", 27)):
+        win.bind(ev, lambda e, k=k: st.update(key=k))
+    win.protocol("WM_DELETE_WINDOW", lambda: st.update(key=27))
+    win.focus_force()
+    frame, n = None, 0
+    while cam.isOpened() and st["key"] not in (27, 32):
         ok, f = cam.read()
         if not ok:
             break
         frame, n = f, n + 1
-        cv2.imshow("Kamera: SPACJA = obraz OK, ESC = blad", f)
-        key = cv2.waitKey(30)
+        lab.img = tk.PhotoImage(data=cv2.imencode(".ppm", f)[1].tobytes())
+        lab.configure(image=lab.img)
+        root.update()
+    key = st["key"]
     cam.release()
-    cv2.destroyAllWindows()
+    win.destroy()
     if frame is None:
         return False, "Brak obrazu z kamery"
     h, w = frame.shape[:2]
@@ -712,7 +724,7 @@ class App:
             elif iid == "chg": r = test_charging(self.root)
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "lan": r = test_lan(self.root)
-            elif iid == "cam": r = test_camera()
+            elif iid == "cam": r = test_camera(self.root)
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
                                  "bat": test_battery, "disk": test_disk}[iid])
         except Exception as e:
