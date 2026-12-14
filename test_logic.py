@@ -13,12 +13,22 @@ assert tester.charge_state("2 25000", 50) == (True, "ładuje 25.0 W")
 assert tester.charge_state("2", 99)[0] is True and tester.charge_state("2", 50)[0] is None
 ids = [k for row in tester.KEYS + tester.NUMPAD for _, k, *w in row]
 assert len(ids) == len(set(ids)) == 100
-names = [n for n, _ in tester.TESTS]
+names, iids = [n for n, _ in tester.TESTS], set(tester.NAMES)
 allok = {n: (True, "") for n in names}
-assert tester.verdict(allok) and tester.pending(allok) == []
+assert tester.verdict(allok, names) and tester.pending(allok, iids) == []
 skip = {**allok, "Kamera": (None, "pominięty")}
-assert tester.verdict(skip) and tester.pending(skip) == ["cam"]
-assert not tester.verdict({**skip, "RAM": (False, "")}) and tester.pending({**skip, "RAM": (False, "")}) == ["cam", "ram"]
-assert not tester.verdict({"Kamera": (True, "")}) and not tester.verdict({n: (None, "") for n in names})
-assert len(tester.pending({})) == len(names)
+assert tester.verdict(skip, names) and tester.pending(skip, iids) == ["cam"]
+bad = {**skip, "RAM": (False, "")}
+assert not tester.verdict(bad, names) and tester.pending(bad, iids) == ["cam", "ram"]
+assert tester.verdict(bad, ["Kamera", "CPU"]) and tester.pending(bad, {"ram", "cpu"}) == ["ram"]
+assert not tester.verdict({"Kamera": (True, "")}, names) and not tester.verdict({n: (None, "") for n in names}, names)
+assert len(tester.pending({}, iids)) == len(names)
+from types import SimpleNamespace as N
+import socket
+st = {"Ethernet": N(isup=True, speed=1000), "Wi-Fi": N(isup=True, speed=300)}
+ad = {"Ethernet": [N(family=socket.AF_INET, address="169.254.1.2")]}
+assert tester.lan_link(st, ad, ["Ethernet"]) == ("Ethernet", 1000, None)
+ad["Ethernet"].append(N(family=socket.AF_INET, address="192.168.1.5"))
+assert tester.lan_link(st, ad, ["Ethernet"])[2] == "192.168.1.5"
+assert tester.lan_link({"Ethernet": N(isup=False, speed=0)}, {}, ["Ethernet"]) is None
 print("OK")

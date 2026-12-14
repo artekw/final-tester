@@ -457,7 +457,8 @@ def poll_dialog(root, title, tick, buttons):
         ttk.Button(b, text=text, command=lambda v=val: step(v)).pack(side="left", padx=5)
     win.protocol("WM_DELETE_WINDOW", lambda: step("close"))
     step()
-    root.wait_window(win)
+    if "r" not in res:  # wynik już przy pierwszym sprawdzeniu (np. kabel LAN wpięty) = okno już zamknięte
+        root.wait_window(win)
     return res["r"]
 
 
@@ -542,19 +543,58 @@ def test_charging(root):
     return poll_dialog(root, "Test ładowania", tick, [("Nie wykrywa - błąd", "fail")])
 
 
+# ---------------------------------------------------------------- LAN
+LAN_PS = ("ConvertTo-Json -InputObject @(Get-NetAdapter -Physical | ? NdisPhysicalMedium -eq 14 | "
+          "% { [pscustomobject]@{Name=$_.Name; Opis=$_.InterfaceDescription} })")
+
+
+def lan_link(stats, addrs, names):
+    """(nazwa, Mb/s, IPv4 albo None) pierwszej karty z names, która ma link; None = brak linku."""
+    for n in names:
+        if n in stats and stats[n].isup:
+            ip = next((a.address for a in addrs.get(n, []) if a.family == socket.AF_INET
+                       and not a.address.startswith("169.254.")), None)
+            return n, stats[n].speed, ip
+
+
+def test_lan(root):
+    try:
+        names = {a["Name"]: a["Opis"] for a in json.loads(ps(LAN_PS) or "[]")}
+    except ValueError:
+        names = {}
+    if not names:
+        return False, "Nie wykryto karty LAN"
+    st = {}
+
+    def tick(msg, action):
+        if action:
+            return False, f"{', '.join(names.values())}: brak linku"
+        link = lan_link(psutil.net_if_stats(), psutil.net_if_addrs(), names)
+        if not link:
+            st.pop("t", None)
+            return msg.configure(text="Podłącz kabel sieciowy do portu LAN")
+        n, speed, ip = link
+        st.setdefault("t", time.time())
+        if ip or time.time() - st["t"] > 10:  # DHCP potrzebuje kilku sekund po podłączeniu
+            return True, f"{names[n]}: link {speed} Mb/s, DHCP: {'OK' if ip else 'brak odpowiedzi'}"
+        msg.configure(text=f"Link {speed} Mb/s, czekam na DHCP…")
+
+    return poll_dialog(root, "Test LAN", tick, [("Brak połączenia - błąd", "fail")])
+
+
 # ---------------------------------------------------------------- Raport
 SKIP = "POMINIĘTY"
 
 
-def verdict(results):
-    """Pozytywny, gdy każdy test wykonano lub pominięto, żaden nie ma błędu i co najmniej jeden przeszedł."""
-    oks = [ok for ok, _ in results.values()]
-    return len(results) == len(TESTS) and False not in oks and True in oks
+def verdict(results, names):
+    """Pozytywny, gdy każdy wybrany test wykonano lub pominięto, żaden nie ma błędu i co najmniej jeden przeszedł."""
+    oks = [results[n][0] for n in names if n in results]
+    return len(oks) == len(names) and False not in oks and True in oks
 
 
-def pending(results):
-    """Testy do powtórzenia: z błędem, pominięte i niewykonane."""
-    return [iid for name, iid in TESTS if results.get(name, (None,))[0] is not True]
+def pending(results, chosen):
+    """Wybrane testy do powtórzenia: z błędem, pominięte i niewykonane."""
+    return [iid for name, iid in TESTS if iid in chosen and results.get(name, (None,))[0] is not True]
 
 
 def font_path(bold):
@@ -565,7 +605,7 @@ def font_path(bold):
     raise FileNotFoundError("Brak czcionki TTF z polskimi znakami")
 
 
-def report(info, operator, repair, results):
+def report(info, operator, repair, results, names):
     pdf = FPDF()
     pdf.add_font("F", "", font_path(False))
     pdf.add_font("F", "B", font_path(True))
@@ -578,8 +618,8 @@ def report(info, operator, repair, results):
     with pdf.table(col_widths=(40, 150), first_row_as_headings=False) as t:
         for k, v in rows.items():
             t.row([k, str(v)])
-    passed = verdict(results)
-    skipped = [n for n, (ok, _) in results.items() if ok is None]
+    passed = verdict(results, names)
+    skipped = [n for n in names if n in results and results[n][0] is None]
     pdf.ln(5)
     pdf.set_font("F", "B", 14)
     pdf.set_text_color(0, 140, 0) if passed else pdf.set_text_color(200, 0, 0)
@@ -588,10 +628,10 @@ def report(info, operator, repair, results):
     pdf.set_font("F", "", 10)
     with pdf.table(col_widths=(30, 22, 138), text_align="LEFT") as t:
         t.row(["Test", "Wynik", "Szczegóły"])
-        for name, _ in TESTS:
+        for name in names:
             ok, det = results.get(name, (None, "nie wykonano"))
             t.row([name, {True: "OK", False: "BŁĄD", None: SKIP}[ok] if name in results else "-", det])
-    name = "_".join(filter(None, (re.sub(r"\W", "", str(v)) for v in (repair, info.get("Nr seryjny") or "")))) or "laptop"
+    name = re.sub(r"\W", "", str(repair or info.get("Nr seryjny") or "")) or "laptop"
     path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
     return path
@@ -600,7 +640,10 @@ def report(info, operator, repair, results):
 # ---------------------------------------------------------------- GUI
 TESTS = [("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"), ("Kamera", "cam"),
          ("Dźwięk", "snd"), ("Mikrofon", "mic"), ("Porty USB", "usb"), ("Bateria", "bat"),
-         ("Ładowanie", "chg"), ("Dysk", "disk"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi")]
+         ("Ładowanie", "chg"), ("Dysk", "disk"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi"),
+         ("LAN", "lan")]
+NAMES = {iid: name for name, iid in TESTS}
+CHOSEN = os.path.join(OUT, "wybrane_testy.json")
 
 
 class App:
@@ -620,12 +663,22 @@ class App:
         ttk.Label(f, text="Nr naprawy:").pack(side="left", padx=(15, 0))
         self.repair = ttk.Entry(f, width=20)
         self.repair.pack(side="left", padx=5)
-        self.tree = ttk.Treeview(r, columns=("w", "d"), height=len(TESTS))
-        for c, t, w in (("#0", "Test", 100), ("w", "Wynik", 70), ("d", "Szczegóły", 600)):
+        try:
+            with open(CHOSEN) as fh:
+                self.on = set(json.load(fh)) & set(NAMES)
+        except (OSError, ValueError):
+            self.on = set(NAMES)
+        self.tree = ttk.Treeview(r, columns=("x", "w", "d"), height=len(TESTS))
+        for c, t, w in (("#0", "Test", 100), ("x", "Wybór", 50), ("w", "Wynik", 70), ("d", "Szczegóły", 600)):
             self.tree.heading(c, text=t)
-            self.tree.column(c, width=w)
+            self.tree.column(c, width=w, stretch=c == "d")
+        self.tree.heading("x", command=lambda: self.choose(*NAMES) if self.on != set(NAMES) else self.choose())
         for name, iid in TESTS:
-            self.tree.insert("", "end", iid=iid, text=name, values=("-", ""))
+            self.tree.insert("", "end", iid=iid, text=name, values=("", "-", ""))
+        self.choose(*self.on)
+        self.tree.bind("<Button-1>", lambda e: self.tree.identify_column(e.x) == "#1" and
+                       self.tree.identify_region(e.x, e.y) == "cell" and
+                       self.choose(*(self.on ^ {self.tree.identify_row(e.y)})))
         self.tree.tag_configure("ok", background="#cfc")
         self.tree.tag_configure("bad", background="#fcc")
         self.tree.tag_configure("skip", background="#ffc")
@@ -633,11 +686,23 @@ class App:
         self.tree.bind("<Double-1>", lambda e: self.run_one(self.tree.focus()))
         b = ttk.Frame(r, padding=10)
         b.pack(fill="x")
-        ttk.Button(b, text="Uruchom wszystkie", command=self.run_all).pack(side="left")
-        ttk.Button(b, text="Uruchom niezaliczone", command=lambda: self.run_all(pending(self.results))).pack(side="left", padx=5)
+        ttk.Label(b, text="Kliknij ☑/☐, aby wybrać testy (nagłówek „Wybór” = wszystkie/żaden)").pack(anchor="w")
+        ttk.Button(b, text="Uruchom wybrane", command=self.run_all).pack(side="left")
+        ttk.Button(b, text="Uruchom niezaliczone",
+                   command=lambda: self.run_all(pending(self.results, self.on))).pack(side="left", padx=5)
         ttk.Button(b, text="Uruchom zaznaczony",
                    command=lambda: self.run_one(self.tree.focus())).pack(side="left", padx=5)
         ttk.Button(b, text="Generuj raport PDF", command=self.pdf).pack(side="right")
+
+    def choose(self, *iids):
+        self.on = set(iids)
+        for iid in NAMES:
+            self.tree.set(iid, "x", "☑" if iid in self.on else "☐")
+        try:
+            with open(CHOSEN, "w") as fh:
+                json.dump(sorted(self.on), fh)
+        except OSError:
+            pass
 
     def bg(self, fn):
         out = {}
@@ -651,8 +716,10 @@ class App:
     def run_one(self, iid):
         if not iid:
             return
-        name = self.tree.item(iid, "text")
-        self.tree.item(iid, values=("…", "w toku"), tags=())
+        name = NAMES[iid]
+        self.tree.set(iid, "w", "…")
+        self.tree.set(iid, "d", "w toku")
+        self.tree.item(iid, tags=())
         self.root.update()
         try:
             if iid == "kbd": r = test_keyboard(self.root)
@@ -662,6 +729,7 @@ class App:
             elif iid == "usb": r = test_usb(self.root)
             elif iid == "chg": r = test_charging(self.root)
             elif iid == "scr": r = test_screen(self.root)
+            elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera()
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
                                  "bat": test_battery, "disk": test_disk}[iid])
@@ -669,7 +737,9 @@ class App:
             r = (False, f"Wyjątek: {e}")
         ok, det = r
         self.results[name] = (ok, det)
-        self.tree.item(iid, values=("OK" if ok else "BŁĄD", det), tags=("ok" if ok else "bad",))
+        self.tree.set(iid, "w", "OK" if ok else "BŁĄD")
+        self.tree.set(iid, "d", det)
+        self.tree.item(iid, tags=("ok" if ok else "bad",))
 
     def ask_next(self, iid):
         """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Bez skrótów klawiszowych,
@@ -677,7 +747,7 @@ class App:
         win = tk.Toplevel(self.root, padx=30, pady=20)
         win.title("Następny test")
         win.grab_set()
-        tk.Label(win, text=f"Następny test: {self.tree.item(iid, 'text')}", font=("Segoe UI", 14)).pack()
+        tk.Label(win, text=f"Następny test: {NAMES[iid]}", font=("Segoe UI", 14)).pack()
         res = {"r": "stop"}
         b = tk.Frame(win)
         b.pack(pady=(10, 0))
@@ -688,23 +758,26 @@ class App:
         return res["r"]
 
     def run_all(self, iids=None):
-        iids = [iid for _, iid in TESTS] if iids is None else iids
+        iids = [iid for _, iid in TESTS if iid in self.on] if iids is None else iids
         if not iids:
-            return messagebox.showinfo("Testy", "Wszystkie testy zaliczone.")
+            return messagebox.showinfo("Testy", "Brak testów do uruchomienia.")
         for iid in iids:
             a = self.ask_next(iid)
             if a == "stop":
                 return
             if a == "skip":
-                self.results[self.tree.item(iid, "text")] = (None, "pominięty przez operatora")
-                self.tree.item(iid, values=(SKIP, "pominięty przez operatora"), tags=("skip",))
+                self.results[NAMES[iid]] = (None, "pominięty przez operatora")
+                self.tree.set(iid, "w", SKIP)
+                self.tree.set(iid, "d", "pominięty przez operatora")
+                self.tree.item(iid, tags=("skip",))
             else:
                 self.run_one(iid)
         self.pdf()
 
     def pdf(self):
         try:
-            path = report(self.info, self.op.get(), self.repair.get().strip(), self.results)
+            path = report(self.info, self.op.get(), self.repair.get().strip(), self.results,
+                          [n for n, iid in TESTS if iid in self.on])
         except Exception as e:
             return messagebox.showerror("Raport", str(e))
         if WIN:
