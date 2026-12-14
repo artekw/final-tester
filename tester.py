@@ -576,8 +576,8 @@ def test_lan(root):
         n, speed, ip = link
         st.setdefault("t", time.time())
         if ip or time.time() - st["t"] > 10:  # DHCP potrzebuje kilku sekund po podłączeniu
-            return True, f"{names[n]}: link {speed} Mb/s, adres IP: {ip or 'brak (DHCP nie odpowiada)'}"
-        msg.configure(text=f"Link {speed} Mb/s, czekam na adres IP…")
+            return True, f"{names[n]}: link {speed} Mb/s, DHCP: {'OK' if ip else 'brak odpowiedzi'}"
+        msg.configure(text=f"Link {speed} Mb/s, czekam na DHCP…")
 
     return poll_dialog(root, "Test LAN", tick, [("Brak połączenia - błąd", "fail")])
 
