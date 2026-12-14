@@ -357,7 +357,7 @@ def test_mic(root, rate=44100):
                         "(Przy sprzężeniu ścisz głośniki.)\n\n"
                         "Czy słychać głos wyraźnie, bez szumów i trzasków?\n\nTak = OK, Nie = błąd", parent=root)
     db = peak[0]
-    return heard and db >= MIN_MIC_DB, (f"Urządzenie: {sd.query_devices(kind='input')['name']}. "
+    return heard and db >= MIN_MIC_DB, (f"Urządzenie: {sd.query_devices(kind='input')['name'].split(' (')[0]}. "
                                         f"Szczytowy poziom {db:.0f} dBFS (próg {MIN_MIC_DB}), "
                                         f"ocena operatora: {'OK' if heard else 'błąd'}")
 
