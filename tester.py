@@ -616,7 +616,7 @@ def report(info, operator, repair, results, names):
         for name in names:
             ok, det = results.get(name, (None, "nie wykonano"))
             t.row([name, {True: "OK", False: "BŁĄD", None: "-"}[ok], det])
-    name = "_".join(filter(None, (re.sub(r"\W", "", str(v)) for v in (repair, info.get("Nr seryjny") or "")))) or "laptop"
+    name = re.sub(r"\W", "", str(repair or info.get("Nr seryjny") or "")) or "laptop"
     path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
     return path

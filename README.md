@@ -33,7 +33,7 @@ Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każd
 | Wi-Fi | Karta, widoczne sieci, SSID, sygnał, internet | karta widzi sieci lub jest połączona |
 | LAN | Wykrywa przewodową kartę sieciową, czeka na podłączenie kabla, podaje prędkość linku i adres IP z DHCP (czeka do 10 s) | jest link na porcie LAN |
 
-Raport: `Dokumenty\FinalTester\raport_<nr naprawy>_<nr seryjny>_<data>.pdf` (otwiera się automatycznie).
+Raport: `Dokumenty\FinalTester\raport_<nr naprawy, a gdy go brak nr seryjny>_<data>.pdf` (otwiera się automatycznie).
 Wybór testów: kliknij ☑/☐ w kolumnie „Wybór” (nagłówek = wszystkie/żaden). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `Dokumenty\FinalTester\wybrane_testy.json`.
 Pojedynczy test: zaznacz w tabeli i dwuklik.
 Sprawdzenie logiki bez sprzętu: `python test_logic.py`.
