@@ -2,3 +2,4 @@ psutil
 opencv-python-headless
 fpdf2>=2.7
 sounddevice
+pygame
