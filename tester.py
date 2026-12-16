@@ -791,6 +791,11 @@ def font_path(bold):
     raise FileNotFoundError("Brak czcionki TTF z polskimi znakami")
 
 
+def safe_name(text):
+    """Do nazwy pliku: znaki specjalne (np. '/' w nr naprawy 12/2026) zamieniamy na '_'."""
+    return re.sub(r"[^\w-]", "_", str(text or "").strip()).strip("_")
+
+
 def report(info, operator, repair, results, names):
     pdf = FPDF()
     pdf.add_font("F", "", font_path(False))
@@ -817,7 +822,7 @@ def report(info, operator, repair, results, names):
         for name in names:
             ok, det = results.get(name, (None, "nie wykonano"))
             t.row([name, {True: "OK", False: "BŁĄD", None: SKIP}[ok] if name in results else "-", det])
-    name = re.sub(r"\W", "", str(repair or info.get("Nr seryjny") or "")) or "laptop"
+    name = safe_name(repair or info.get("Nr seryjny")) or "laptop"
     path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
     return path

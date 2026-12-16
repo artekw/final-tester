@@ -53,4 +53,5 @@ assert tester.judge_disks([{"Nazwa": "X", "Stan": None, "Info": "SMART pominięt
     (True, "X (None, None GB): stan SMART pominięty (brak roota)")
 assert tester.dmi_modules("Memory Device\n\tSize: 8 GB\n\tSpeed: 3200 MT/s\n\tManufacturer: Samsung\n\n"
                           "Memory Device\n\tSize: No Module Installed\n") == "8 GB 3200 MT/s Samsung"
+assert tester.safe_name("NP/123/2026") == "NP_123_2026" and tester.safe_name(None) == ""
 print("OK")
