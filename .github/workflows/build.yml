@@ -43,6 +43,6 @@ jobs:
       - uses: actions/download-artifact@v4
       - run: mv FinalTester-linux/FinalTester FinalTester-linux/FinalTester-linux
       - if: startsWith(github.ref, 'refs/tags/v')
-        run: gh release create "${{ github.ref_name }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --latest --generate-notes
       - if: github.ref == 'refs/heads/main'
-        run: gh release create "build-${{ github.run_number }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --generate-notes
+        run: gh release create "build-${{ github.run_number }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --prerelease --latest=false --generate-notes
