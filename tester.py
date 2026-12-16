@@ -1058,6 +1058,12 @@ TESTS = [("CPU", "cpu"), ("RAM", "ram"), ("GPU", "gpu"), ("Dysk", "disk"), ("Bat
 NAMES = {iid: name for name, iid in TESTS}
 CHOSEN = os.path.join(OUT, "wybrane_testy.json")
 ICONS = os.path.join(os.path.dirname(AUDIO), "icons")
+REPO = "https://github.com/artekw/final-tester"
+try:  # version.txt zapisuje CI przy budowaniu (tag v* albo build-N)
+    with open(os.path.join(os.path.dirname(AUDIO), "version.txt")) as fh:
+        VERSION = fh.read().strip()
+except OSError:
+    VERSION = "dev"
 COLS = 5
 COLORS = {True: ("OK", "#cfc"), False: ("BŁĄD", "#fcc"), None: (SKIP, "#ffc")}
 
@@ -1115,6 +1121,12 @@ class App:
                    command=lambda: self.run_all(pending(self.results, self.on))).pack(side="left", padx=5)
         ttk.Button(b, text="Zaznacz wszystkie / żaden", command=self.toggle_all).pack(side="left")
         ttk.Button(b, text="Generuj raport PDF", command=self.pdf).pack(side="right")
+        bar = tk.Frame(r, bd=1, relief="sunken")  # pasek stanu
+        bar.pack(fill="x", side="bottom")
+        tk.Label(bar, text=f"Final Tester {VERSION}").pack(side="left", padx=5)
+        link = tk.Label(bar, text=REPO, fg="blue", cursor="hand2", font=("Segoe UI", 9, "underline"))
+        link.pack(side="right", padx=5)
+        link.bind("<Button-1>", lambda e: __import__("webbrowser").open(REPO))
 
     @property
     def on(self):
