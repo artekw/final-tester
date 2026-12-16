@@ -16,7 +16,7 @@ pyinstaller --onefile --windowed --name FinalTester tester.py
 Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każdym pushu (zakładka Actions → build-exe → Artifacts).
 
 ## Linux
-CI buduje też plik `FinalTester` dla Linuksa (artefakt FinalTester-linux). Uruchamiaj jako root (`sudo ./FinalTester`), bo stan SMART dysku i numer seryjny wymagają roota. Potrzebne programy systemowe: `smartmontools` (dysk), `network-manager` / `nmcli` (Wi-Fi), `libportaudio2` (dźwięk, mikrofon), sesja X11 (pod Waylandem test klawiatury może nie widzieć wszystkich klawiszy).
+CI buduje też plik `FinalTester` dla Linuksa (artefakt FinalTester-linux). Najlepiej uruchamiać jako root (`sudo ./FinalTester`): SMART dysku, moduły RAM i numer seryjny wymagają roota. Bez roota dysk ma test podstawowy (lista dysków i zapis), a moduły RAM są pomijane. Potrzebne programy systemowe: `smartmontools` (dysk), `network-manager` / `nmcli` (Wi-Fi), `libportaudio2` (dźwięk, mikrofon), sesja X11 (pod Waylandem test klawiatury może nie widzieć wszystkich klawiszy).
 
 ## Testy
 | Test | Co robi | Zaliczony gdy |

@@ -11,6 +11,7 @@ from fpdf import FPDF
 OUT = os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)),
                    "FinalTester Raporty")
 WIN = sys.platform == "win32"
+ROOT = not WIN and os.geteuid() == 0
 # pliki robocze na dysku systemowym, nie na pendrive z programem (/tmp bywa w RAM, więc /var/tmp)
 TMP = tempfile.gettempdir() if WIN else "/var/tmp"
 
@@ -67,6 +68,16 @@ def modal(win):
 
 
 # ---------------------------------------------------------------- RAM
+def dmi_modules(out):
+    """'8 GB 3200 MT/s Samsung' na linię z 'dmidecode -t 17' (wymaga roota); puste gniazda pomijamy."""
+    mods = []
+    for blk in out.split("\n\n"):
+        f = dict(re.findall(r"^\s*(Size|Speed|Manufacturer):\s*(.+)$", blk, re.M))
+        if f.get("Size", "No Module").split()[0].isdigit():
+            mods.append(" ".join(f.get(k, "") for k in ("Size", "Speed", "Manufacturer")).strip())
+    return "\n".join(mods)
+
+
 def test_ram():
     vm = psutil.virtual_memory()
     size = min(1 << 30, int(vm.available * 0.5))  # ponytail: 1 GB w przestrzeni procesu; pełny test = mdsched.exe
@@ -78,8 +89,9 @@ def test_ram():
         if buf.count(bytes([p])) != size:
             bad.append(hex(p))
     del cbuf, buf
-    mods = ps("gcim Win32_PhysicalMemory | % {'{0} GB {1} MHz {2}' -f ($_.Capacity/1GB),$_.Speed,$_.Manufacturer}")
-    det = f"Pamięć: {vm.total / 2**30:.1f} GB. Moduły: {mods.replace(chr(10), '; ') or '?'}. " \
+    mods = ps("gcim Win32_PhysicalMemory | % {'{0} GB {1} MHz {2}' -f ($_.Capacity/1GB),$_.Speed,$_.Manufacturer}") \
+        if WIN else dmi_modules(run("dmidecode", "-t", "17") if ROOT else "")
+    det = f"Pamięć: {vm.total / 2**30:.1f} GB. " + (f"Moduły: {mods.replace(chr(10), '; ')}. " if mods else "") + \
           f"Sprawdzono {size >> 20} MB wzorcami 55/AA/00/FF"
     return not bad, det + (f" - BŁĘDY wzorców {bad}" if bad else " - OK")
 
@@ -138,7 +150,7 @@ def test_wifi_linux():
         net = True
     except OSError:
         net = False
-    return nets > 0, (f"Widoczne sieci: {nets}. Połączono: {act[2].replace(chr(92) + ':', ':') + f', sygnał {act[1]}%' if act else 'nie'}."
+    return nets > 0, (f"Widoczne sieci: {nets}. Połączono: {f'tak, sygnał {act[1]}%' if act else 'nie'}."
                       f" Internet: {'tak' if net else 'nie'}")
 
 
@@ -165,7 +177,7 @@ def test_wifi():
         net = True
     except OSError:
         net = False
-    det = (f"Widoczne sieci: {nets}. Połączono: {ssid.group(1) if ssid else 'nie'}"
+    det = (f"Widoczne sieci: {nets}. Połączono: {'tak' if ssid else 'nie'}"
            f"{f', sygnał {sig.group(1)}%' if sig else ''}. Internet: {'tak' if net else 'nie'}")
     return nets > 0 or bool(ssid), det
 
@@ -538,12 +550,12 @@ DISK_PS = ("ConvertTo-Json -InputObject @(Get-PhysicalDisk | % { $r = $_ | Get-S
 def judge_disks(disks):
     ok, parts = True, []
     for d in disks:
-        bad = d.get("Stan") != "Healthy" or (d.get("Wear") or 0) >= MAX_DISK_WEAR or (d.get("Bledy") or 0) > 0
+        bad = d.get("Stan") not in ("Healthy", None) or (d.get("Wear") or 0) >= MAX_DISK_WEAR or (d.get("Bledy") or 0) > 0
         ok &= not bad
         extra = "".join(f", {k}" for k, v in ((f"zużycie {d.get('Wear')}%", d.get("Wear")),
                                               (f"{d.get('Godziny')} godz. pracy", d.get("Godziny")),
                                               (f"błędy odczytu: {d.get('Bledy')}", d.get("Bledy"))) if v is not None)
-        parts.append(f"{d.get('Nazwa')} ({d.get('Typ')}, {d.get('GB')} GB): stan {d.get('Stan')}{extra}")
+        parts.append(f"{d.get('Nazwa')} ({d.get('Typ')}, {d.get('GB')} GB): stan {d.get('Stan') or d.get('Info')}{extra}")
     return ok and bool(disks), "; ".join(parts) or "Nie wykryto dysków"
 
 
@@ -554,15 +566,18 @@ def linux_disks():
             "blockdevices", []):
         if d.get("type") != "disk" or d.get("tran") == "usb" or d["name"].startswith("zram") or not int(d.get("size") or 0):
             continue
+        # bez roota / smartmontools: test podstawowy (lista dysków + zapis), SMART pomijamy bez oceny
+        why = "brak roota" if not ROOT else "brak smartmontools" if not shutil.which("smartctl") else ""
         try:
-            s = json.loads(run("smartctl", "-a", "-j", f"/dev/{d['name']}") or "{}")
+            s = {} if why else json.loads(run("smartctl", "-a", "-j", f"/dev/{d['name']}") or "{}")
         except ValueError:
             s = {}
         passed = s.get("smart_status", {}).get("passed")
         nvme = s.get("nvme_smart_health_information_log", {})
         out.append({"Nazwa": (d.get("model") or d["name"]).strip(), "Typ": "HDD" if str(d.get("rota")).lower() in ("1", "true") else "SSD",
                     "GB": round(int(d.get("size") or 0) / 2**30),
-                    "Stan": {True: "Healthy", False: "Unhealthy"}.get(passed, "brak SMART (potrzebny smartmontools i root)"),
+                    "Stan": {True: "Healthy", False: "Unhealthy"}.get(passed, "brak SMART" if not why else None),
+                    "Info": f"SMART pominięty ({why})",
                     "Wear": nvme.get("percentage_used"), "Godziny": s.get("power_on_time", {}).get("hours"),
                     "Bledy": nvme.get("media_errors")})
     return out

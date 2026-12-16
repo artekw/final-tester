@@ -46,6 +46,11 @@ assert tester.linux_key("KP_End") == 97
 tester.glob.glob, g0 = (lambda p: ["wlan0"]), tester.glob.glob
 tester.run, r0 = (lambda *a: " :40:Sasiad\n*:72:Dom\\:5G\n"), tester.run
 ok, det = tester.test_wifi_linux()
-assert ok and "Widoczne sieci: 2" in det and "Połączono: Dom:5G, sygnał 72%" in det, det
+assert ok and "Widoczne sieci: 2" in det and "Połączono: tak, sygnał 72%" in det, det
 tester.glob.glob, tester.run = g0, r0
+assert "Dom" not in det
+assert tester.judge_disks([{"Nazwa": "X", "Stan": None, "Info": "SMART pominięty (brak roota)"}]) == \
+    (True, "X (None, None GB): stan SMART pominięty (brak roota)")
+assert tester.dmi_modules("Memory Device\n\tSize: 8 GB\n\tSpeed: 3200 MT/s\n\tManufacturer: Samsung\n\n"
+                          "Memory Device\n\tSize: No Module Installed\n") == "8 GB 3200 MT/s Samsung"
 print("OK")
