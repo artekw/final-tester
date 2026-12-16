@@ -25,3 +25,24 @@ jobs:
         run: gh release create "${{ github.ref_name }}" dist/FinalTester.exe --generate-notes
       - if: github.ref == 'refs/heads/main'
         run: gh release create "build-${{ github.run_number }}" dist/FinalTester.exe --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --generate-notes
+  build-linux:
+    needs: build  # wydanie tworzy job Windows, tu tylko dokładamy plik
+    runs-on: ubuntu-22.04  # starsza glibc = plik działa też na starszych dystrybucjach
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python test_logic.py
+      - run: pyinstaller --onefile --windowed --add-data "audioLR.mp3:." --add-data "icons:icons" --name FinalTester tester.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinalTester-linux
+          path: dist/FinalTester
+      - if: startsWith(github.ref, 'refs/tags/v')
+        run: cp dist/FinalTester FinalTester-linux && gh release upload "${{ github.ref_name }}" FinalTester-linux
+      - if: github.ref == 'refs/heads/main'
+        run: cp dist/FinalTester FinalTester-linux && gh release upload "build-${{ github.run_number }}" FinalTester-linux
