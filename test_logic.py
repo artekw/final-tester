@@ -20,7 +20,7 @@ assert tester.verdict(allok, names) and tester.pending(allok, iids) == []
 skip = {**allok, "Kamera": (None, "pominięty")}
 assert tester.verdict(skip, names) and tester.pending(skip, iids) == ["cam"]
 bad = {**skip, "RAM": (False, "")}
-assert not tester.verdict(bad, names) and tester.pending(bad, iids) == ["cam", "ram"]
+assert not tester.verdict(bad, names) and tester.pending(bad, iids) == ["ram", "cam"]
 assert tester.verdict(bad, ["Kamera", "CPU"]) and tester.pending(bad, {"ram", "cpu"}) == ["ram"]
 assert not tester.verdict({"Kamera": (True, "")}, names) and not tester.verdict({n: (None, "") for n in names}, names)
 assert len(tester.pending({}, iids)) == len(names)
@@ -35,4 +35,23 @@ assert tester.lan_link({"Ethernet": N(isup=False, speed=0)}, {}, ["Ethernet"]) i
 assert tester.wifi_nets("SSID 1 : Dom\n    Network type : Infrastructure\nSSID 2 : Biuro\n") == 2
 assert tester.wifi_nets("Network shell commands need location permission to access WLAN information. "
                         "ms-settings:privacy-location") is None
+assert all(os.path.isfile(os.path.join(tester.ICONS, f"{i}.png")) for i in tester.NAMES)
+assert tester.linux_key("a") == 65 and tester.linux_key("7") == 55 and tester.linux_key("KP_7") == 103
+assert tester.linux_key("F12") == 123 and tester.linux_key("Super_L") == "Win_L" and tester.linux_key("Shift_R") == "Shift_R"
+missing = set(ids) - ({tester.linux_key(k) for k in tester.LINUX_KEYS} | {ord(c) for c in "QWERTYUIOPASDFGHJKLZXCVBNM0123456789"} | tester.MODS)
+assert not missing, missing
+assert os.path.isfile(tester.font_path(True)) and os.path.isfile(tester.font_path(False))
+assert tester.linux_key("KP_Separator") == tester.linux_key("KP_Decimal") == tester.key_id("KP_Separator", 108, 0) == 110
+assert tester.linux_key("KP_End") == 97
+tester.glob.glob, g0 = (lambda p: ["wlan0"]), tester.glob.glob
+tester.run, r0 = (lambda *a: " :40:Sasiad\n*:72:Dom\\:5G\n"), tester.run
+ok, det = tester.test_wifi_linux()
+assert ok and "Widoczne sieci: 2" in det and "Połączono: tak, sygnał 72%" in det, det
+tester.glob.glob, tester.run = g0, r0
+assert "Dom" not in det
+assert tester.judge_disks([{"Nazwa": "X", "Stan": None, "Info": "SMART pominięty (brak roota)"}]) == \
+    (True, "X (None, None GB): stan SMART pominięty (brak roota)")
+assert tester.dmi_modules("Memory Device\n\tSize: 8 GB\n\tSpeed: 3200 MT/s\n\tManufacturer: Samsung\n\n"
+                          "Memory Device\n\tSize: No Module Installed\n") == "8 GB 3200 MT/s Samsung"
+assert tester.safe_name("NP/123/2026") == "NP_123_2026" and tester.safe_name(None) == ""
 print("OK")

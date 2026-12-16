@@ -1,6 +1,6 @@
 """Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
 import ctypes, datetime, hashlib, json, math, multiprocessing as mp, os, re, socket
-import subprocess, sys, tempfile, threading, time
+import glob, shutil, subprocess, sys, tempfile, threading, time, wave
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -10,8 +10,10 @@ from fpdf import FPDF
 # raporty obok FinalTester.exe (przy --onefile __file__ wskazuje folder tymczasowy, więc sys.executable)
 OUT = os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)),
                    "FinalTester Raporty")
-TMP = tempfile.gettempdir()  # pliki robocze na dysku systemowym, nie na pendrive z programem
 WIN = sys.platform == "win32"
+ROOT = not WIN and os.geteuid() == 0
+# pliki robocze na dysku systemowym, nie na pendrive z programem (/tmp bywa w RAM, więc /var/tmp)
+TMP = tempfile.gettempdir() if WIN else "/var/tmp"
 
 
 def run(*cmd):
@@ -27,7 +29,23 @@ def ps(cmd):
     return run("powershell", "-NoProfile", "-Command", cmd)
 
 
+def sysfs(path):
+    """Zawartość pliku z /sys albo /proc, '' gdy brak lub brak uprawnień."""
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def sysinfo():
+    if not WIN:
+        dmi = lambda k: sysfs(f"/sys/class/dmi/id/{k}") or "?"
+        cpu = re.search(r"^model name\s*:\s*(.+)$", sysfs("/proc/cpuinfo"), re.M)
+        osr = re.search(r'^PRETTY_NAME="?([^"\n]+)', sysfs("/etc/os-release"), re.M)
+        return {"Producent": dmi("sys_vendor"), "Model": dmi("product_name"),
+                "Nr seryjny": dmi("product_serial"),  # czytelny tylko dla roota
+                "Procesor": cpu.group(1) if cpu else "?", "System": osr.group(1) if osr else "Linux"}
     raw = ps("[pscustomobject]@{Producent=(gcim Win32_ComputerSystem).Manufacturer;"
              "Model=(gcim Win32_ComputerSystem).Model;'Nr seryjny'=(gcim Win32_BIOS).SerialNumber;"
              "Procesor=(gcim Win32_Processor).Name -join ', ';System=(gcim Win32_OperatingSystem).Caption}"
@@ -38,7 +56,28 @@ def sysinfo():
         return {"System": sys.platform}
 
 
+def modal(win):
+    """Okno modalne. Linux/X11: grab na jeszcze niewidocznym oknie rzuca 'grab failed: window not viewable'
+    i zostaje puste okno, więc najpierw czekamy na jego wyświetlenie."""
+    win.update_idletasks()
+    try:
+        win.wait_visibility()
+        win.grab_set()
+    except tk.TclError:  # inny program trzyma grab - test i tak działa, tylko bez blokady okna głównego
+        pass
+
+
 # ---------------------------------------------------------------- RAM
+def dmi_modules(out):
+    """'8 GB 3200 MT/s Samsung' na linię z 'dmidecode -t 17' (wymaga roota); puste gniazda pomijamy."""
+    mods = []
+    for blk in out.split("\n\n"):
+        f = dict(re.findall(r"^\s*(Size|Speed|Manufacturer):\s*(.+)$", blk, re.M))
+        if f.get("Size", "No Module").split()[0].isdigit():
+            mods.append(" ".join(f.get(k, "") for k in ("Size", "Speed", "Manufacturer")).strip())
+    return "\n".join(mods)
+
+
 def test_ram():
     vm = psutil.virtual_memory()
     size = min(1 << 30, int(vm.available * 0.5))  # ponytail: 1 GB w przestrzeni procesu; pełny test = mdsched.exe
@@ -50,8 +89,9 @@ def test_ram():
         if buf.count(bytes([p])) != size:
             bad.append(hex(p))
     del cbuf, buf
-    mods = ps("gcim Win32_PhysicalMemory | % {'{0} GB {1} MHz {2}' -f ($_.Capacity/1GB),$_.Speed,$_.Manufacturer}")
-    det = f"Pamięć: {vm.total / 2**30:.1f} GB. Moduły: {mods.replace(chr(10), '; ') or '?'}. " \
+    mods = ps("gcim Win32_PhysicalMemory | % {'{0} GB {1} MHz {2}' -f ($_.Capacity/1GB),$_.Speed,$_.Manufacturer}") \
+        if WIN else dmi_modules(run("dmidecode", "-t", "17") if ROOT else "")
+    det = f"Pamięć: {vm.total / 2**30:.1f} GB. " + (f"Moduły: {mods.replace(chr(10), '; ')}. " if mods else "") + \
           f"Sprawdzono {size >> 20} MB wzorcami 55/AA/00/FF"
     return not bad, det + (f" - BŁĘDY wzorców {bad}" if bad else " - OK")
 
@@ -97,7 +137,26 @@ def wifi_nets(out):
     return None if not n and re.search(r"privacy-location|location permission|lokalizacj", out, re.I) else n
 
 
+def test_wifi_linux():
+    if not glob.glob("/sys/class/net/*/wireless"):
+        return False, "Nie wykryto karty Wi-Fi"
+    # IN-USE = "*" przy połączonej sieci; ACTIVE odpada, bo nmcli tłumaczy yes/no ("tak" po polsku)
+    rows = [r.split(":", 2) for r in run("nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "dev", "wifi", "list",
+                                      "--rescan", "yes").splitlines()]
+    nets = len(rows)
+    act = next((r for r in rows if r[0] == "*"), None)
+    try:
+        socket.create_connection(("8.8.8.8", 53), 3).close()
+        net = True
+    except OSError:
+        net = False
+    return nets > 0, (f"Widoczne sieci: {nets}. Połączono: {f'tak, sygnał {act[1]}%' if act else 'nie'}."
+                      f" Internet: {'tak' if net else 'nie'}")
+
+
 def test_wifi():
+    if not WIN:
+        return test_wifi_linux()
     if WIN and ps("(Get-NetAdapter -Physical | ? NdisPhysicalMedium -eq 9 | measure).Count") in ("", "0"):
         return False, "Nie wykryto karty Wi-Fi"
     nets = wifi_nets(run("netsh", "wlan", "show", "networks"))
@@ -118,7 +177,7 @@ def test_wifi():
         net = True
     except OSError:
         net = False
-    det = (f"Widoczne sieci: {nets}. Połączono: {ssid.group(1) if ssid else 'nie'}"
+    det = (f"Widoczne sieci: {nets}. Połączono: {'tak' if ssid else 'nie'}"
            f"{f', sygnał {sig.group(1)}%' if sig else ''}. Internet: {'tak' if net else 'nie'}")
     return nets > 0 or bool(ssid), det
 
@@ -236,13 +295,37 @@ def key_id(keysym, keycode, state):
         return "Alt_R"
     if keycode == 13 and state & EXTENDED:
         return "KP_Enter"
+    if keycode == 108:  # VK_SEPARATOR: kropka/przecinek numeryczny w części układów (np. polskim)
+        return 110
     return keysym if keysym in MODS else keycode
+
+
+# Linux/X11: Tk podaje kody X zamiast VK Windows, więc VK liczymy z keysym
+LINUX_KEYS = {"Escape": 27, "grave": 192, "minus": 189, "equal": 187, "BackSpace": 8, "Tab": 9, "bracketleft": 219,
+              "bracketright": 221, "backslash": 220, "Caps_Lock": 20, "semicolon": 186, "apostrophe": 222,
+              "Return": 13, "comma": 188, "period": 190, "slash": 191, "space": 32, "Print": 44, "Scroll_Lock": 145,
+              "Pause": 19, "Insert": 45, "Home": 36, "Prior": 33, "Delete": 46, "End": 35, "Next": 34, "Up": 38,
+              "Left": 37, "Down": 40, "Right": 39, "Num_Lock": 144, "KP_Divide": 111, "KP_Multiply": 106,
+              "KP_Subtract": 109, "KP_Add": 107, "KP_Decimal": 110, "Super_L": "Win_L", "Super_R": "Win_R",
+              "ISO_Level3_Shift": "Alt_R", **{f"F{i}": 111 + i for i in range(1, 13)},
+              **{f"KP_{i}": 96 + i for i in range(10)},
+              # polski układ: kropka numeryczna = KP_Separator; bez NumLock blok daje KP_Delete, KP_End...
+              "KP_Separator": 110, "KP_Delete": 110,
+              **{k: 96 + i for i, k in enumerate(("KP_Insert", "KP_End", "KP_Down", "KP_Next", "KP_Left",
+                                                  "KP_Begin", "KP_Right", "KP_Home", "KP_Up", "KP_Prior"))}}
+
+
+def linux_key(keysym):
+    # ponytail: z wciśniętym Shiftem keysym to znak (exclam zamiast 1), operator naciska klawisze pojedynczo
+    if len(keysym) == 1 and keysym.isalnum():
+        return ord(keysym.upper())
+    return LINUX_KEYS.get(keysym, keysym)
 
 
 def test_keyboard(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test klawiatury - naciśnij każdy klawisz")
-    win.grab_set()
+    modal(win)
     U = 46  # px na jednostkę klawisza
     board = tk.Frame(win, width=int(23 * U), height=int(6.25 * U))
     board.pack()
@@ -277,7 +360,7 @@ def test_keyboard(root):
     toggle()
 
     def key(e):
-        kid = key_id(e.keysym, e.keycode, e.state)
+        kid = key_id(e.keysym, e.keycode, e.state) if WIN else linux_key(e.keysym)
         if kid in labels:
             hit.add(kid)
             labels[kid][1].configure(bg="#4c4")
@@ -293,13 +376,20 @@ def test_keyboard(root):
         if ok is None:
             ok = not missing or messagebox.askyesno(
                 "Klawiatura", f"Nie wciśnięto: {', '.join(missing)}\n\nUznać test za zaliczony?", parent=win)
-        res["r"] = (ok, "Działa" if ok else
+        res["r"] = (ok, "Sprawna" if ok else
                     f"Nie działają: {', '.join(missing)}" if missing else "Nie działa")
         win.destroy()
+
+    def clear():
+        hit.clear()
+        for _, lab, _ in (*main_keys.values(), *pad_keys.values()):
+            lab.configure(bg="#ddd")
+        status.configure(text=f"Przetestowano 0/{len(labels)}")
 
     b = tk.Frame(win)
     b.pack()
     ttk.Button(b, text="Zakończ test", command=done, takefocus=False).pack(side="left", padx=5)
+    ttk.Button(b, text="Wyczyść", command=clear, takefocus=False).pack(side="left", padx=5)
     ttk.Button(b, text="Klawiatura uszkodzona", command=lambda: done(False),
                takefocus=False).pack(side="left", padx=5)
     win.protocol("WM_DELETE_WINDOW", lambda: done(False))
@@ -321,6 +411,15 @@ def test_battery():
     b = psutil.sensors_battery()
     if b is None:
         return False, "Nie wykryto baterii"
+    if not WIN:
+        bat = (glob.glob("/sys/class/power_supply/BAT*") or [""])[0]
+        num = lambda k: int(sysfs(f"{bat}/{k}") or 0)
+        design = num("energy_full_design") or num("charge_full_design")
+        full = num("energy_full") or num("charge_full")
+        cycles = [num("cycle_count")] if num("cycle_count") else []
+        unit = "mWh" if num("energy_full_design") else "mAh"
+        design, full = design // 1000, full // 1000  # sysfs podaje µWh / µAh
+        return battery_result(b, design, full, cycles, unit)
     path = os.path.join(TMP, "battery.xml")
     run("powercfg", "/batteryreport", "/xml", "/output", path)
     try:
@@ -332,29 +431,34 @@ def test_battery():
     finally:
         if os.path.exists(path):
             os.remove(path)  # bez śladów na laptopie
+    return battery_result(b, design, full, cycles)
+
+
+def battery_result(b, design, full, cycles, unit="mWh"):
     det = f"Naładowanie {b.percent:.0f}%, zasilacz: {'podłączony' if b.power_plugged else 'odłączony'}"
     if not design:
-        return True, det + ". Brak danych o zużyciu (powercfg)"
+        return True, det + ". Brak danych o zużyciu"
     health = 100 * full / design
-    return health >= MIN_HEALTH, (f"{det}. Pojemność {full}/{design} mWh = {health:.0f}% fabrycznej"
+    return health >= MIN_HEALTH, (f"{det}. Pojemność {full}/{design} {unit} = {health:.0f}% fabrycznej"
                                   f"{f', cykle: {cycles[0]}' if cycles else ''}")
 
 
 # ---------------------------------------------------------------- Dźwięk
-AUDIO = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "audioLR.mp3")
+AUDIO = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "audioLR.wav")
 
 
 def test_sound(root):
-    mci = lambda cmd: ctypes.windll.winmm.mciSendStringW(cmd, None, 0, None)
-    mci(f'open "{AUDIO}" type mpegvideo alias snd')
-    mci("play snd repeat")
+    import numpy as np, sounddevice as sd
+    with wave.open(AUDIO) as w:
+        data = np.frombuffer(w.readframes(w.getnframes()), "int16").reshape(-1, w.getnchannels())
+        sd.play(data, w.getframerate(), loop=True)
     try:
         ok = messagebox.askyesno(
             "Dźwięk", "Odtwarzam próbkę w pętli (lewy / prawy kanał).\n\n"
                       "Czy dźwięk jest słyszalny z OBU głośników, bez trzasków?\n\nTak = OK, Nie = błąd", parent=root)
     finally:
-        mci("close snd")
-    return ok, f"Próbka audioLR.mp3 w pętli, ocena operatora: {'OK' if ok else 'błąd'}"
+        sd.stop()
+    return ok, f"Próbka audioLR.wav w pętli, ocena operatora: {'OK' if ok else 'błąd'}"
 
 
 # ---------------------------------------------------------------- Mikrofon
@@ -388,7 +492,7 @@ def test_mic(root, rate=44100):
 def test_touchpad(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test touchpada - odłącz mysz USB")
-    win.grab_set()
+    modal(win)
     tk.Label(win, text="Przeciągnij palcem po wszystkich polach, kliknij lewym i prawym "
                        "przyciskiem, przewiń dwoma palcami.").pack()
     cols, rows, cw, ch = 4, 3, 170, 130
@@ -453,18 +557,42 @@ DISK_PS = ("ConvertTo-Json -InputObject @(Get-PhysicalDisk | % { $r = $_ | Get-S
 def judge_disks(disks):
     ok, parts = True, []
     for d in disks:
-        bad = d.get("Stan") != "Healthy" or (d.get("Wear") or 0) >= MAX_DISK_WEAR or (d.get("Bledy") or 0) > 0
+        bad = d.get("Stan") not in ("Healthy", None) or (d.get("Wear") or 0) >= MAX_DISK_WEAR or (d.get("Bledy") or 0) > 0
         ok &= not bad
         extra = "".join(f", {k}" for k, v in ((f"zużycie {d.get('Wear')}%", d.get("Wear")),
                                               (f"{d.get('Godziny')} godz. pracy", d.get("Godziny")),
                                               (f"błędy odczytu: {d.get('Bledy')}", d.get("Bledy"))) if v is not None)
-        parts.append(f"{d.get('Nazwa')} ({d.get('Typ')}, {d.get('GB')} GB): stan {d.get('Stan')}{extra}")
+        parts.append(f"{d.get('Nazwa')} ({d.get('Typ')}, {d.get('GB')} GB): stan {d.get('Stan') or d.get('Info')}{extra}")
     return ok and bool(disks), "; ".join(parts) or "Nie wykryto dysków"
+
+
+def linux_disks():
+    """Dyski w formacie DISK_PS: lsblk + smartctl (smartmontools, wymaga roota)."""
+    out = []
+    for d in json.loads(run("lsblk", "-J", "-d", "-b", "-o", "NAME,MODEL,SIZE,ROTA,TYPE,TRAN") or "{}").get(
+            "blockdevices", []):
+        if d.get("type") != "disk" or d.get("tran") == "usb" or d["name"].startswith("zram") or not int(d.get("size") or 0):
+            continue
+        # bez roota / smartmontools: test podstawowy (lista dysków + zapis), SMART pomijamy bez oceny
+        why = "brak roota" if not ROOT else "brak smartmontools" if not shutil.which("smartctl") else ""
+        try:
+            s = {} if why else json.loads(run("smartctl", "-a", "-j", f"/dev/{d['name']}") or "{}")
+        except ValueError:
+            s = {}
+        passed = s.get("smart_status", {}).get("passed")
+        nvme = s.get("nvme_smart_health_information_log", {})
+        out.append({"Nazwa": (d.get("model") or d["name"]).strip(), "Typ": "HDD" if str(d.get("rota")).lower() in ("1", "true") else "SSD",
+                    "GB": round(int(d.get("size") or 0) / 2**30),
+                    "Stan": {True: "Healthy", False: "Unhealthy"}.get(passed, "brak SMART" if not why else None),
+                    "Info": f"SMART pominięty ({why})",
+                    "Wear": nvme.get("percentage_used"), "Godziny": s.get("power_on_time", {}).get("hours"),
+                    "Bledy": nvme.get("media_errors")})
+    return out
 
 
 def test_disk(mb=512):
     try:
-        ok, det = judge_disks(json.loads(ps(DISK_PS) or "[]"))
+        ok, det = judge_disks(json.loads(ps(DISK_PS) or "[]") if WIN else linux_disks())
     except ValueError:
         ok, det = False, "Brak danych o dyskach"
     path, chunk = os.path.join(TMP, "speedtest.tmp"), os.urandom(8 << 20)
@@ -487,7 +615,7 @@ def poll_dialog(root, title, tick, buttons):
     """tick(msg, action) co 0,5 s; action = None, wartość przycisku albo 'close'. Zwraca (ok, opis) na koniec."""
     win = tk.Toplevel(root, padx=30, pady=20)
     win.title(title)
-    win.grab_set()
+    modal(win)
     msg = tk.Label(win, font=("Segoe UI", 14), wraplength=520, justify="center", width=40, height=4)
     msg.pack()
     res = {}
@@ -515,6 +643,8 @@ def poll_dialog(root, title, tick, buttons):
 
 # ---------------------------------------------------------------- Porty USB
 def removable():
+    if not WIN:  # każdy podłączony pendrive ma wpis usb-* (także niezamontowany)
+        return set(glob.glob("/dev/disk/by-id/usb-*"))
     return {p.device for p in psutil.disk_partitions() if "removable" in p.opts}
 
 
@@ -584,7 +714,9 @@ def test_charging(root):
         else:
             msg.configure(text="Sprawdzam ładowanie…")
             if time.time() - st["t"] > 5:  # Windows odświeża stan baterii z opóźnieniem
-                ok, det = charge_state(ps(CHARGE_PS), b.percent)
+                st_ = " ".join(sysfs(f"{p}/status") for p in glob.glob("/sys/class/power_supply/BAT*/"))
+                out = ps(CHARGE_PS) if WIN else "6" if "Charging" in st_ else "3" if "Full" in st_ else "2"
+                ok, det = charge_state(out, b.percent)
                 if ok is None:
                     ok = messagebox.askyesno("Ładowanie", "Windows nie potwierdził ładowania.\n\n"
                                                           "Czy dioda ładowania świeci / ikona baterii pokazuje ładowanie?")
@@ -613,6 +745,9 @@ def test_lan(root):
         names = {a["Name"]: a["Opis"] for a in json.loads(ps(LAN_PS) or "[]")}
     except ValueError:
         names = {}
+    if not WIN:  # karty fizyczne (mają device), bez Wi-Fi
+        names = {n: n for n in (p.split("/")[4] for p in glob.glob("/sys/class/net/*/device"))
+                 if not os.path.exists(f"/sys/class/net/{n}/wireless")}
     if not names:
         return False, "Nie wykryto karty LAN"
     st = {}
@@ -650,10 +785,15 @@ def pending(results, chosen):
 
 def font_path(bold):
     for p in (r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
-              f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'-Bold' if bold else ''}.ttf"):
+              os.path.join(os.path.dirname(AUDIO), "fonts", f"DejaVuSans{'-Bold' if bold else ''}.ttf")):
         if os.path.exists(p):
             return p
     raise FileNotFoundError("Brak czcionki TTF z polskimi znakami")
+
+
+def safe_name(text):
+    """Do nazwy pliku: znaki specjalne (np. '/' w nr naprawy 12/2026) zamieniamy na '_'."""
+    return re.sub(r"[^\w-]", "_", str(text or "").strip()).strip("_")
 
 
 def report(info, operator, repair, results, names):
@@ -682,19 +822,21 @@ def report(info, operator, repair, results, names):
         for name in names:
             ok, det = results.get(name, (None, "nie wykonano"))
             t.row([name, {True: "OK", False: "BŁĄD", None: SKIP}[ok] if name in results else "-", det])
-    name = re.sub(r"\W", "", str(repair or info.get("Nr seryjny") or "")) or "laptop"
+    name = safe_name(repair or info.get("Nr seryjny")) or "laptop"
     path = os.path.join(OUT, f"raport_{name}_{now:%Y%m%d_%H%M%S}.pdf")
     pdf.output(path)
     return path
 
 
 # ---------------------------------------------------------------- GUI
-TESTS = [("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"), ("Kamera", "cam"),
-         ("Dźwięk", "snd"), ("Mikrofon", "mic"), ("Porty USB", "usb"), ("Bateria", "bat"),
-         ("Ładowanie", "chg"), ("Dysk", "disk"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi"),
-         ("LAN", "lan")]
+TESTS = [("CPU", "cpu"), ("RAM", "ram"), ("Dysk", "disk"), ("Bateria", "bat"), ("Zasilacz", "chg"),
+         ("LAN", "lan"), ("Wi-Fi", "wifi"), ("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"),
+         ("Porty USB", "usb"), ("Kamera", "cam"), ("Dźwięk", "snd"), ("Mikrofon", "mic")]
 NAMES = {iid: name for name, iid in TESTS}
 CHOSEN = os.path.join(OUT, "wybrane_testy.json")
+ICONS = os.path.join(os.path.dirname(AUDIO), "icons")
+COLS = 5
+COLORS = {True: ("OK", "#cfc"), False: ("BŁĄD", "#fcc"), None: (SKIP, "#ffc")}
 
 
 class App:
@@ -702,7 +844,7 @@ class App:
         os.makedirs(OUT, exist_ok=True)
         self.root = r = tk.Tk()
         r.title("Final Tester")
-        self.results = {}
+        self.results, self.details = {}, {}
         self.info = sysinfo()
         info = "\n".join(f"{k}: {v}" for k, v in self.info.items())
         ttk.Label(r, text=info, justify="left", padding=10).pack(anchor="w")
@@ -716,44 +858,66 @@ class App:
         self.repair.pack(side="left", padx=5)
         try:
             with open(CHOSEN) as fh:
-                self.on = set(json.load(fh)) & set(NAMES)
+                on = set(json.load(fh)) & set(NAMES)
         except (OSError, ValueError):
-            self.on = set(NAMES)
-        self.tree = ttk.Treeview(r, columns=("x", "w", "d"), height=len(TESTS))
-        for c, t, w in (("#0", "Test", 100), ("x", "Wybór", 50), ("w", "Wynik", 70), ("d", "Szczegóły", 600)):
-            self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, stretch=c == "d")
-        self.tree.heading("x", command=lambda: self.choose(*NAMES) if self.on != set(NAMES) else self.choose())
-        for name, iid in TESTS:
-            self.tree.insert("", "end", iid=iid, text=name, values=("", "-", ""))
-        self.choose(*self.on)
-        self.tree.bind("<Button-1>", lambda e: self.tree.identify_column(e.x) == "#1" and
-                       self.tree.identify_region(e.x, e.y) == "cell" and
-                       self.choose(*(self.on ^ {self.tree.identify_row(e.y)})))
-        self.tree.tag_configure("ok", background="#cfc")
-        self.tree.tag_configure("bad", background="#fcc")
-        self.tree.tag_configure("skip", background="#ffc")
-        self.tree.pack(fill="both", expand=True, padx=10, pady=10)
-        self.tree.bind("<Double-1>", lambda e: self.run_one(self.tree.focus()))
+            on = set(NAMES)
+        # siatka kafelków: klik w ikonę = uruchom test, ptaszek = wybór do kolejki
+        grid = tk.Frame(r, padx=10, pady=5)
+        grid.pack()
+        self.tiles, self.vars = {}, {}
+        for i, (name, iid) in enumerate(TESTS):
+            t = tk.Frame(grid)
+            t.grid(row=i // COLS, column=i % COLS, padx=8, pady=8)
+            img = tk.PhotoImage(file=os.path.join(ICONS, f"{iid}.png"))
+            lab = tk.Label(t, image=img, text=f"{name}\n", compound="top", font=("Segoe UI", 11),
+                           width=130, height=110, cursor="hand2")
+            lab.img = img
+            lab.pack()
+            self.vars[iid] = v = tk.BooleanVar(r, iid in on)
+            chk = tk.Checkbutton(t, text="w kolejce", variable=v, command=self.save_choice, takefocus=False,
+                                 highlightthickness=0, bd=0)
+            chk.pack()
+            lab.bind("<Button-1>", lambda e, i=iid: self.run_one(i))
+            for w in (t, lab, chk):
+                w.bind("<Enter>", lambda e, i=iid: self.hint.set(f"{NAMES[i]}: {self.details.get(i, 'kliknij, aby uruchomić')}"))
+            self.tiles[iid] = (t, lab, chk)
+            self.paint(iid, "", r.cget("bg"))
+        self.hint = tk.StringVar(r, "Kliknij ikonę, aby uruchomić test. Najedź na kafelek, aby zobaczyć szczegóły.")
+        ttk.Label(r, textvariable=self.hint, wraplength=780, padding=(10, 0)).pack(fill="x")
         b = ttk.Frame(r, padding=10)
         b.pack(fill="x")
-        ttk.Label(b, text="Kliknij ☑/☐, aby wybrać testy (nagłówek „Wybór” = wszystkie/żaden)").pack(anchor="w")
         ttk.Button(b, text="Uruchom wybrane", command=self.run_all).pack(side="left")
         ttk.Button(b, text="Uruchom niezaliczone",
                    command=lambda: self.run_all(pending(self.results, self.on))).pack(side="left", padx=5)
-        ttk.Button(b, text="Uruchom zaznaczony",
-                   command=lambda: self.run_one(self.tree.focus())).pack(side="left", padx=5)
+        ttk.Button(b, text="Zaznacz wszystkie / żaden", command=self.toggle_all).pack(side="left")
         ttk.Button(b, text="Generuj raport PDF", command=self.pdf).pack(side="right")
 
-    def choose(self, *iids):
-        self.on = set(iids)
-        for iid in NAMES:
-            self.tree.set(iid, "x", "☑" if iid in self.on else "☐")
+    @property
+    def on(self):
+        return {iid for iid, v in self.vars.items() if v.get()}
+
+    def toggle_all(self):
+        all_on = self.on == set(NAMES)
+        for v in self.vars.values():
+            v.set(not all_on)
+        self.save_choice()
+
+    def save_choice(self):
         try:
             with open(CHOSEN, "w") as fh:
                 json.dump(sorted(self.on), fh)
         except OSError:
             pass
+
+    def paint(self, iid, word, color, det=None):
+        t, lab, chk = self.tiles[iid]
+        for w in (t, lab, chk):
+            w.configure(bg=color)
+        chk.configure(activebackground=color, selectcolor="white")
+        lab.configure(text=f"{NAMES[iid]}\n{word}")
+        if det is not None:
+            self.details[iid] = det
+            self.hint.set(f"{NAMES[iid]}: {det}")
 
     def bg(self, fn):
         out = {}
@@ -765,12 +929,7 @@ class App:
         return out.get("r", (False, "Błąd wykonania testu"))
 
     def run_one(self, iid):
-        if not iid:
-            return
-        name = NAMES[iid]
-        self.tree.set(iid, "w", "…")
-        self.tree.set(iid, "d", "w toku")
-        self.tree.item(iid, tags=())
+        self.paint(iid, "…", "#def", "w toku")
         self.root.update()
         try:
             if iid == "kbd": r = test_keyboard(self.root)
@@ -787,17 +946,15 @@ class App:
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
         ok, det = r
-        self.results[name] = (ok, det)
-        self.tree.set(iid, "w", "OK" if ok else "BŁĄD")
-        self.tree.set(iid, "d", det)
-        self.tree.item(iid, tags=("ok" if ok else "bad",))
+        self.results[NAMES[iid]] = (ok, det)
+        self.paint(iid, *COLORS[bool(ok)], det)
 
     def ask_next(self, iid):
         """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Enter/Spacja = Start, ale dopiero
         przy puszczeniu klawisza, żeby puszczenie nie trafiło do testu klawiatury."""
         win = tk.Toplevel(self.root, padx=30, pady=20)
         win.title("Następny test")
-        win.grab_set()
+        modal(win)
         tk.Label(win, text=f"Następny test: {NAMES[iid]}", font=("Segoe UI", 14)).pack()
         res = {"r": "stop"}
         b = tk.Frame(win)
@@ -825,9 +982,7 @@ class App:
                 return
             if a == "skip":
                 self.results[NAMES[iid]] = (None, "pominięty przez operatora")
-                self.tree.set(iid, "w", SKIP)
-                self.tree.set(iid, "d", "pominięty przez operatora")
-                self.tree.item(iid, tags=("skip",))
+                self.paint(iid, *COLORS[None], "pominięty przez operatora")
             else:
                 self.run_one(iid)
         self.pdf()
@@ -840,6 +995,9 @@ class App:
             return messagebox.showerror("Raport", str(e))
         if WIN:
             os.startfile(path)
+        else:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
+                if shutil.which("xdg-open") else None
         messagebox.showinfo("Raport", f"Zapisano:\n{path}")
 
 
