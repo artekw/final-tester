@@ -16,7 +16,11 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title("Final Tester")
         .subscription(App::subscription)
-        .window_size((1150.0, 780.0))
+        .window(window::Settings {
+            size: Size::new(1150.0, 740.0),
+            icon: window::icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok(),
+            ..Default::default()
+        })
         .run()
 }
 
@@ -725,12 +729,12 @@ impl App {
                     text(name).width(110),
                     text(wynik).width(100),
                     text(det).width(Fill).size(13),
-                    button("Uruchom").on_press(Msg::RunOne(id)),
+                    button(text("Uruchom").size(14)).padding([2, 10]).on_press(Msg::RunOne(id)),
                 ]
                 .spacing(8)
                 .align_y(Center),
             )
-            .padding(4)
+            .padding([1, 4])
             .style(move |_| bg.map_or_else(container::Style::default, container::background))
             .into()
         }))
