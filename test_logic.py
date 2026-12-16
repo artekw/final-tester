@@ -36,4 +36,8 @@ assert tester.wifi_nets("SSID 1 : Dom\n    Network type : Infrastructure\nSSID 2
 assert tester.wifi_nets("Network shell commands need location permission to access WLAN information. "
                         "ms-settings:privacy-location") is None
 assert all(os.path.isfile(os.path.join(tester.ICONS, f"{i}.png")) for i in tester.NAMES)
+assert tester.linux_key("a") == 65 and tester.linux_key("7") == 55 and tester.linux_key("KP_7") == 103
+assert tester.linux_key("F12") == 123 and tester.linux_key("Super_L") == "Win_L" and tester.linux_key("Shift_R") == "Shift_R"
+missing = set(ids) - ({tester.linux_key(k) for k in tester.LINUX_KEYS} | {ord(c) for c in "QWERTYUIOPASDFGHJKLZXCVBNM0123456789"} | tester.MODS)
+assert not missing, missing
 print("OK")

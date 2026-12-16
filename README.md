@@ -1,6 +1,6 @@
 # Final Tester
 
-Testy końcowe laptopa na Windows: klawiatura, touchpad, ekran, kamera, dźwięk, mikrofon, bateria, RAM, CPU, Wi-Fi, LAN + raport PDF.
+Testy końcowe laptopa na Windows i Linuksie: klawiatura, touchpad, ekran, kamera, dźwięk, mikrofon, bateria, RAM, CPU, Wi-Fi, LAN + raport PDF.
 
 ## Uruchomienie
 ```
@@ -14,6 +14,9 @@ pip install pyinstaller
 pyinstaller --onefile --windowed --name FinalTester tester.py
 ```
 Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każdym pushu (zakładka Actions → build-exe → Artifacts).
+
+## Linux
+CI buduje też plik `FinalTester` dla Linuksa (artefakt FinalTester-linux). Uruchamiaj jako root (`sudo ./FinalTester`), bo stan SMART dysku i numer seryjny wymagają roota. Potrzebne programy systemowe: `smartmontools` (dysk), `network-manager` / `nmcli` (Wi-Fi), `libportaudio2` (dźwięk, mikrofon), sesja X11 (pod Waylandem test klawiatury może nie widzieć wszystkich klawiszy).
 
 ## Testy
 | Test | Co robi | Zaliczony gdy |

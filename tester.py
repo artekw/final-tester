@@ -1,6 +1,6 @@
 """Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
 import ctypes, datetime, hashlib, json, math, multiprocessing as mp, os, re, socket
-import subprocess, sys, tempfile, threading, time
+import glob, subprocess, sys, tempfile, threading, time, wave
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -10,8 +10,9 @@ from fpdf import FPDF
 # raporty obok FinalTester.exe (przy --onefile __file__ wskazuje folder tymczasowy, więc sys.executable)
 OUT = os.path.join(os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__)),
                    "FinalTester Raporty")
-TMP = tempfile.gettempdir()  # pliki robocze na dysku systemowym, nie na pendrive z programem
 WIN = sys.platform == "win32"
+# pliki robocze na dysku systemowym, nie na pendrive z programem (/tmp bywa w RAM, więc /var/tmp)
+TMP = tempfile.gettempdir() if WIN else "/var/tmp"
 
 
 def run(*cmd):
@@ -27,7 +28,23 @@ def ps(cmd):
     return run("powershell", "-NoProfile", "-Command", cmd)
 
 
+def sysfs(path):
+    """Zawartość pliku z /sys albo /proc, '' gdy brak lub brak uprawnień."""
+    try:
+        with open(path, errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def sysinfo():
+    if not WIN:
+        dmi = lambda k: sysfs(f"/sys/class/dmi/id/{k}") or "?"
+        cpu = re.search(r"^model name\s*:\s*(.+)$", sysfs("/proc/cpuinfo"), re.M)
+        osr = re.search(r'^PRETTY_NAME="?([^"\n]+)', sysfs("/etc/os-release"), re.M)
+        return {"Producent": dmi("sys_vendor"), "Model": dmi("product_name"),
+                "Nr seryjny": dmi("product_serial"),  # czytelny tylko dla roota
+                "Procesor": cpu.group(1) if cpu else "?", "System": osr.group(1) if osr else "Linux"}
     raw = ps("[pscustomobject]@{Producent=(gcim Win32_ComputerSystem).Manufacturer;"
              "Model=(gcim Win32_ComputerSystem).Model;'Nr seryjny'=(gcim Win32_BIOS).SerialNumber;"
              "Procesor=(gcim Win32_Processor).Name -join ', ';System=(gcim Win32_OperatingSystem).Caption}"
@@ -97,7 +114,25 @@ def wifi_nets(out):
     return None if not n and re.search(r"privacy-location|location permission|lokalizacj", out, re.I) else n
 
 
+def test_wifi_linux():
+    if not glob.glob("/sys/class/net/*/wireless"):
+        return False, "Nie wykryto karty Wi-Fi"
+    rows = [r.split(":") for r in run("nmcli", "-t", "-f", "ACTIVE,SIGNAL,SSID", "dev", "wifi", "list",
+                                      "--rescan", "yes").splitlines()]
+    nets = len(rows)
+    act = next((r for r in rows if r[0] == "yes"), None)
+    try:
+        socket.create_connection(("8.8.8.8", 53), 3).close()
+        net = True
+    except OSError:
+        net = False
+    return nets > 0, (f"Widoczne sieci: {nets}. Połączono: {':'.join(act[2:]) + f', sygnał {act[1]}%' if act else 'nie'}."
+                      f" Internet: {'tak' if net else 'nie'}")
+
+
 def test_wifi():
+    if not WIN:
+        return test_wifi_linux()
     if WIN and ps("(Get-NetAdapter -Physical | ? NdisPhysicalMedium -eq 9 | measure).Count") in ("", "0"):
         return False, "Nie wykryto karty Wi-Fi"
     nets = wifi_nets(run("netsh", "wlan", "show", "networks"))
@@ -239,6 +274,24 @@ def key_id(keysym, keycode, state):
     return keysym if keysym in MODS else keycode
 
 
+# Linux/X11: Tk podaje kody X zamiast VK Windows, więc VK liczymy z keysym
+LINUX_KEYS = {"Escape": 27, "grave": 192, "minus": 189, "equal": 187, "BackSpace": 8, "Tab": 9, "bracketleft": 219,
+              "bracketright": 221, "backslash": 220, "Caps_Lock": 20, "semicolon": 186, "apostrophe": 222,
+              "Return": 13, "comma": 188, "period": 190, "slash": 191, "space": 32, "Print": 44, "Scroll_Lock": 145,
+              "Pause": 19, "Insert": 45, "Home": 36, "Prior": 33, "Delete": 46, "End": 35, "Next": 34, "Up": 38,
+              "Left": 37, "Down": 40, "Right": 39, "Num_Lock": 144, "KP_Divide": 111, "KP_Multiply": 106,
+              "KP_Subtract": 109, "KP_Add": 107, "KP_Decimal": 110, "Super_L": "Win_L", "Super_R": "Win_R",
+              "ISO_Level3_Shift": "Alt_R", **{f"F{i}": 111 + i for i in range(1, 13)},
+              **{f"KP_{i}": 96 + i for i in range(10)}}
+
+
+def linux_key(keysym):
+    # ponytail: z wciśniętym Shiftem keysym to znak (exclam zamiast 1), operator naciska klawisze pojedynczo
+    if len(keysym) == 1 and keysym.isalnum():
+        return ord(keysym.upper())
+    return LINUX_KEYS.get(keysym, keysym)
+
+
 def test_keyboard(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test klawiatury - naciśnij każdy klawisz")
@@ -277,7 +330,7 @@ def test_keyboard(root):
     toggle()
 
     def key(e):
-        kid = key_id(e.keysym, e.keycode, e.state)
+        kid = key_id(e.keysym, e.keycode, e.state) if WIN else linux_key(e.keysym)
         if kid in labels:
             hit.add(kid)
             labels[kid][1].configure(bg="#4c4")
@@ -321,6 +374,15 @@ def test_battery():
     b = psutil.sensors_battery()
     if b is None:
         return False, "Nie wykryto baterii"
+    if not WIN:
+        bat = (glob.glob("/sys/class/power_supply/BAT*") or [""])[0]
+        num = lambda k: int(sysfs(f"{bat}/{k}") or 0)
+        design = num("energy_full_design") or num("charge_full_design")
+        full = num("energy_full") or num("charge_full")
+        cycles = [num("cycle_count")] if num("cycle_count") else []
+        unit = "mWh" if num("energy_full_design") else "mAh"
+        design, full = design // 1000, full // 1000  # sysfs podaje µWh / µAh
+        return battery_result(b, design, full, cycles, unit)
     path = os.path.join(TMP, "battery.xml")
     run("powercfg", "/batteryreport", "/xml", "/output", path)
     try:
@@ -332,29 +394,34 @@ def test_battery():
     finally:
         if os.path.exists(path):
             os.remove(path)  # bez śladów na laptopie
+    return battery_result(b, design, full, cycles)
+
+
+def battery_result(b, design, full, cycles, unit="mWh"):
     det = f"Naładowanie {b.percent:.0f}%, zasilacz: {'podłączony' if b.power_plugged else 'odłączony'}"
     if not design:
-        return True, det + ". Brak danych o zużyciu (powercfg)"
+        return True, det + ". Brak danych o zużyciu"
     health = 100 * full / design
-    return health >= MIN_HEALTH, (f"{det}. Pojemność {full}/{design} mWh = {health:.0f}% fabrycznej"
+    return health >= MIN_HEALTH, (f"{det}. Pojemność {full}/{design} {unit} = {health:.0f}% fabrycznej"
                                   f"{f', cykle: {cycles[0]}' if cycles else ''}")
 
 
 # ---------------------------------------------------------------- Dźwięk
-AUDIO = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "audioLR.mp3")
+AUDIO = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "audioLR.wav")
 
 
 def test_sound(root):
-    mci = lambda cmd: ctypes.windll.winmm.mciSendStringW(cmd, None, 0, None)
-    mci(f'open "{AUDIO}" type mpegvideo alias snd')
-    mci("play snd repeat")
+    import numpy as np, sounddevice as sd
+    with wave.open(AUDIO) as w:
+        data = np.frombuffer(w.readframes(w.getnframes()), "int16").reshape(-1, w.getnchannels())
+        sd.play(data, w.getframerate(), loop=True)
     try:
         ok = messagebox.askyesno(
             "Dźwięk", "Odtwarzam próbkę w pętli (lewy / prawy kanał).\n\n"
                       "Czy dźwięk jest słyszalny z OBU głośników, bez trzasków?\n\nTak = OK, Nie = błąd", parent=root)
     finally:
-        mci("close snd")
-    return ok, f"Próbka audioLR.mp3 w pętli, ocena operatora: {'OK' if ok else 'błąd'}"
+        sd.stop()
+    return ok, f"Próbka audioLR.wav w pętli, ocena operatora: {'OK' if ok else 'błąd'}"
 
 
 # ---------------------------------------------------------------- Mikrofon
@@ -462,9 +529,30 @@ def judge_disks(disks):
     return ok and bool(disks), "; ".join(parts) or "Nie wykryto dysków"
 
 
+def linux_disks():
+    """Dyski w formacie DISK_PS: lsblk + smartctl (smartmontools, wymaga roota)."""
+    out = []
+    for d in json.loads(run("lsblk", "-J", "-d", "-b", "-o", "NAME,MODEL,SIZE,ROTA,TYPE,TRAN") or "{}").get(
+            "blockdevices", []):
+        if d.get("type") != "disk" or d.get("tran") == "usb" or d["name"].startswith("zram") or not int(d.get("size") or 0):
+            continue
+        try:
+            s = json.loads(run("smartctl", "-a", "-j", f"/dev/{d['name']}") or "{}")
+        except ValueError:
+            s = {}
+        passed = s.get("smart_status", {}).get("passed")
+        nvme = s.get("nvme_smart_health_information_log", {})
+        out.append({"Nazwa": (d.get("model") or d["name"]).strip(), "Typ": "HDD" if str(d.get("rota")).lower() in ("1", "true") else "SSD",
+                    "GB": round(int(d.get("size") or 0) / 2**30),
+                    "Stan": {True: "Healthy", False: "Unhealthy"}.get(passed, "brak SMART (potrzebny smartmontools i root)"),
+                    "Wear": nvme.get("percentage_used"), "Godziny": s.get("power_on_time", {}).get("hours"),
+                    "Bledy": nvme.get("media_errors")})
+    return out
+
+
 def test_disk(mb=512):
     try:
-        ok, det = judge_disks(json.loads(ps(DISK_PS) or "[]"))
+        ok, det = judge_disks(json.loads(ps(DISK_PS) or "[]") if WIN else linux_disks())
     except ValueError:
         ok, det = False, "Brak danych o dyskach"
     path, chunk = os.path.join(TMP, "speedtest.tmp"), os.urandom(8 << 20)
@@ -515,6 +603,8 @@ def poll_dialog(root, title, tick, buttons):
 
 # ---------------------------------------------------------------- Porty USB
 def removable():
+    if not WIN:  # każdy podłączony pendrive ma wpis usb-* (także niezamontowany)
+        return set(glob.glob("/dev/disk/by-id/usb-*"))
     return {p.device for p in psutil.disk_partitions() if "removable" in p.opts}
 
 
@@ -584,7 +674,9 @@ def test_charging(root):
         else:
             msg.configure(text="Sprawdzam ładowanie…")
             if time.time() - st["t"] > 5:  # Windows odświeża stan baterii z opóźnieniem
-                ok, det = charge_state(ps(CHARGE_PS), b.percent)
+                st_ = " ".join(sysfs(f"{p}/status") for p in glob.glob("/sys/class/power_supply/BAT*/"))
+                out = ps(CHARGE_PS) if WIN else "6" if "Charging" in st_ else "3" if "Full" in st_ else "2"
+                ok, det = charge_state(out, b.percent)
                 if ok is None:
                     ok = messagebox.askyesno("Ładowanie", "Windows nie potwierdził ładowania.\n\n"
                                                           "Czy dioda ładowania świeci / ikona baterii pokazuje ładowanie?")
@@ -613,6 +705,9 @@ def test_lan(root):
         names = {a["Name"]: a["Opis"] for a in json.loads(ps(LAN_PS) or "[]")}
     except ValueError:
         names = {}
+    if not WIN:  # karty fizyczne (mają device), bez Wi-Fi
+        names = {n: n for n in (p.split("/")[4] for p in glob.glob("/sys/class/net/*/device"))
+                 if not os.path.exists(f"/sys/class/net/{n}/wireless")}
     if not names:
         return False, "Nie wykryto karty LAN"
     st = {}
