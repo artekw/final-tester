@@ -54,4 +54,14 @@ assert tester.judge_disks([{"Nazwa": "X", "Stan": None, "Info": "SMART pominięt
 assert tester.dmi_modules("Memory Device\n\tSize: 8 GB\n\tSpeed: 3200 MT/s\n\tManufacturer: Samsung\n\n"
                           "Memory Device\n\tSize: No Module Installed\n") == "8 GB 3200 MT/s Samsung"
 assert tester.safe_name("NP/123/2026") == "NP_123_2026" and tester.safe_name(None) == ""
+assert tester.lspci_gpus('0000:00:02.0 "VGA compatible controller" "Intel Corporation" "Iris Xe" -r0c "Lenovo" "X"\n'
+                         '0000:00:1f.3 "Audio device" "Intel" "Y"\n') == {"0000:00:02.0": "Intel Corporation Iris Xe"}
+assert tester.mhz("1: 1200Mhz *") == 1200 and tester.mhz("") is None and tester.mhz("0") == 0
+card = [{"nazwa": "Iris Xe", "sterownik": "i915", "vram": None}]
+gr = {"renderer": "Mesa Intel(R) Xe Graphics", "fps": 60.0, "operator": "ok", "mhz": (300, 1300, 1350)}
+ok, det = tester.gpu_verdict(card, gr)
+assert ok and "300–1300 / 1350 MHz" in det, det
+assert not tester.gpu_verdict(card, {**gr, "renderer": "llvmpipe (LLVM 20)"})[0]
+assert not tester.gpu_verdict(card, {**gr, "fps": 12.0})[0] and not tester.gpu_verdict(card, {**gr, "operator": "artefakty"})[0]
+assert not tester.gpu_verdict([], gr)[0] and not tester.gpu_verdict(card, {"blad": "x"})[0]
 print("OK")

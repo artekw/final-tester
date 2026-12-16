@@ -1,6 +1,6 @@
-"""Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
+"""Final Tester - testy końcowe laptopa (Windows i Linux) z raportem PDF."""
 import ctypes, datetime, hashlib, json, math, multiprocessing as mp, os, re, socket
-import glob, shutil, subprocess, sys, tempfile, threading, time, wave
+import glob, queue, shlex, shutil, subprocess, sys, tempfile, threading, time, wave
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -768,6 +768,229 @@ def test_lan(root):
     return poll_dialog(root, "Test LAN", tick, [("Brak połączenia - błąd", "fail")])
 
 
+# ---------------------------------------------------------------- GPU
+SOFT_GL = ("llvmpipe", "softpipe", "swrast", "software rasterizer", "gdi generic", "basic render")
+GPU_MIN_FPS = 30
+
+
+def lspci_gpus(out):
+    """{adres PCI: 'producent model'} z 'lspci -D -mm' dla kart VGA/3D/Display."""
+    names = {}
+    for line in out.splitlines():
+        p = shlex.split(line)  # adres, klasa, producent, model, -rXX, ...
+        if len(p) >= 4 and any(c in p[1] for c in ("VGA", "3D", "Display")):
+            names[p[0]] = f"{p[2]} {p[3]}"
+    return names
+
+
+def gpu_cards():
+    """[{'nazwa', 'sterownik', 'vram'}]; vram w MB albo None (pamięć współdzielona / nieznana)."""
+    if WIN:
+        try:
+            raw = json.loads(ps("ConvertTo-Json -InputObject @(gcim Win32_VideoController | "
+                                "select Name,DriverVersion,AdapterRAM)") or "[]")
+        except ValueError:
+            raw = []
+        # ponytail: AdapterRAM to uint32, karty > 4 GB pokażą ~4095 MB; rejestr qwMemorySize, jeśli to przeszkadza
+        return [{"nazwa": c.get("Name") or "?", "sterownik": c.get("DriverVersion"),
+                 "vram": (c.get("AdapterRAM") or 0) // 2**20 or None} for c in raw]
+    names, cards = lspci_gpus(run("lspci", "-D", "-mm")), []
+    for card in sorted(glob.glob("/sys/class/drm/card[0-9]")):
+        dev = os.path.realpath(card + "/device")
+        drv = os.path.realpath(dev + "/driver") if os.path.exists(dev + "/driver") else ""
+        vram = sysfs(dev + "/mem_info_vram_total")  # tylko amdgpu
+        cards.append({"nazwa": names.get(os.path.basename(dev), f"{sysfs(dev + '/vendor')}:{sysfs(dev + '/device')}"),
+                      "sterownik": os.path.basename(drv) or None, "vram": int(vram) // 2**20 if vram else None})
+    return cards
+
+
+def mhz(text):
+    digits = "".join(c for c in text.split(":")[-1] if c.isdigit())
+    return int(digits) if digits else None
+
+
+def gpu_freq():
+    """(bieżące, maksymalne) taktowanie GPU w MHz albo (None, None)."""
+    for card in ([] if WIN else sorted(glob.glob("/sys/class/drm/card[0-9]"))):
+        # Intel: act = faktyczne, ale w uśpieniu (RC6) między klatkami daje 0, wtedy cur = ustawione przez sterownik
+        act = sysfs(card + "/gt_act_freq_mhz")  # i915
+        if act:
+            return (mhz(act) or mhz(sysfs(card + "/gt_cur_freq_mhz")),
+                    mhz(sysfs(card + "/gt_RP0_freq_mhz") or sysfs(card + "/gt_max_freq_mhz")))
+        xe = card + "/device/tile0/gt0/freq0"  # xe
+        if os.path.isdir(xe):
+            return mhz(sysfs(xe + "/act_freq")) or mhz(sysfs(xe + "/cur_freq")), mhz(sysfs(xe + "/rp0_freq"))
+        sclk = sysfs(card + "/device/pp_dpm_sclk").splitlines()  # AMD: aktywny poziom z '*', ostatni = maksimum
+        if sclk:
+            return mhz(next((l for l in sclk if "*" in l), "")), mhz(sclk[-1])
+    try:  # NVIDIA (Windows i sterownik własnościowy na Linuksie)
+        cur, mx = run("nvidia-smi", "--query-gpu=clocks.gr,clocks.max.gr", "--format=csv,noheader,nounits") \
+            .splitlines()[0].split(",")
+        return int(cur), int(mx)
+    except (IndexError, ValueError):
+        return None, None
+
+
+GL_FLOATS = {"glRotatef": 4, "glTranslatef": 3, "glScalef": 3, "glColor3f": 3, "glNormal3f": 3, "glVertex3f": 3,
+             "glClearColor": 4}
+CUBE = [((0, 0, 1), [(-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]),
+        ((0, 0, -1), [(-1, -1, -1), (-1, 1, -1), (1, 1, -1), (1, -1, -1)]),
+        ((0, 1, 0), [(-1, 1, -1), (-1, 1, 1), (1, 1, 1), (1, 1, -1)]),
+        ((0, -1, 0), [(-1, -1, -1), (1, -1, -1), (1, -1, 1), (-1, -1, 1)]),
+        ((1, 0, 0), [(1, -1, -1), (1, 1, -1), (1, 1, 1), (1, -1, 1)]),
+        ((-1, 0, 0), [(-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)])]
+
+
+def gpu_render(q, sec):
+    """Osobny proces (SDL i Tk w jednym procesie się gryzą): pełnoekranowa scena OpenGL, FPS i taktowanie
+    na żywo, na końcu ocena operatora T/N. Wynik dict w kolejce q."""
+    try:
+        q.put(_gpu_render(sec))
+    except Exception as e:
+        q.put({"blad": str(e)})
+
+
+def _gpu_render(sec, grid=7):
+    import ctypes, ctypes.util
+    os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+    import pygame
+    pygame.display.init()
+    pygame.font.init()
+    pygame.display.set_caption("Test GPU")
+    pygame.display.set_mode((0, 0), pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN)
+    w, h = pygame.display.get_surface().get_size()
+    # GL 1.1 przez ctypes zamiast PyOpenGL (bez zależności i kłopotów z PyInstallerem)
+    g = ctypes.WinDLL("opengl32") if WIN else ctypes.CDLL(ctypes.util.find_library("GL") or "libGL.so.1")
+    for name, n in GL_FLOATS.items():
+        getattr(g, name).argtypes = [ctypes.c_float] * n
+    g.glFrustum.argtypes = g.glOrtho.argtypes = [ctypes.c_double] * 6
+    g.glGetString.restype = ctypes.c_char_p
+    info = {k: (g.glGetString(v) or b"?").decode(errors="replace")
+            for k, v in (("renderer", 0x1F01), ("vendor", 0x1F00), ("wersja", 0x1F02))}
+    g.glViewport(0, 0, w, h)
+    g.glMatrixMode(0x1701)  # PROJECTION
+    f = 0.1 * math.tan(math.radians(22.5))  # perspektywa 45°
+    g.glFrustum(-f * w / h, f * w / h, -f, f, 0.1, 100)
+    g.glMatrixMode(0x1700)  # MODELVIEW
+    for cap in (0x0B71, 0x0B50, 0x4000, 0x0B57, 0x0BA1):  # DEPTH_TEST, LIGHTING, LIGHT0, COLOR_MATERIAL, NORMALIZE
+        g.glEnable(cap)
+    g.glLightfv(0x4000, 0x1203, (ctypes.c_float * 4)(5, 5, 10, 1))
+    cube = g.glGenLists(1)
+    g.glNewList(cube, 0x1300)
+    g.glBegin(7)  # QUADS
+    for nrm, verts in CUBE:
+        g.glNormal3f(*nrm)
+        for v in verts:
+            g.glVertex3f(*v)
+    g.glEnd()
+    g.glEndList()
+    font = pygame.font.Font(font_path(True), 28)
+
+    def text(msg, top):
+        s = font.render(msg, True, (255, 255, 255), (0, 0, 0))
+        data = pygame.image.tostring(s, "RGBA", True)
+        for cap in (0x0B50, 0x0B71):
+            g.glDisable(cap)
+        g.glMatrixMode(0x1701)
+        g.glPushMatrix()
+        g.glLoadIdentity()
+        g.glOrtho(0, w, 0, h, -1, 1)
+        g.glMatrixMode(0x1700)
+        g.glLoadIdentity()
+        g.glRasterPos2i(20 if top else max(0, (w - s.get_width()) // 2), h - s.get_height() - 20 if top else 40)
+        g.glDrawPixels(s.get_width(), s.get_height(), 0x1908, 0x1401, data)  # RGBA, UNSIGNED_BYTE
+        g.glMatrixMode(0x1701)
+        g.glPopMatrix()
+        g.glMatrixMode(0x1700)
+        for cap in (0x0B50, 0x0B71):
+            g.glEnable(cap)
+
+    start = sec_start = time.time()
+    frames = sec_frames = 0
+    live = fps = op = None
+    cur, mx = gpu_freq()
+    freqs = [cur] if cur is not None else []
+    while op is None:
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT or (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE):
+                op = "przerwano"
+            elif ev.type == pygame.KEYDOWN and fps is not None and ev.key in (pygame.K_t, pygame.K_n):
+                op = "ok" if ev.key == pygame.K_t else "artefakty"
+        now = time.time()
+        t = now - start
+        if fps is None and t >= sec:
+            fps = frames / t
+        if now - sec_start >= 1:  # FPS i taktowanie co sekundę
+            live, sec_start, sec_frames = sec_frames / (now - sec_start), now, 0
+            # ponytail: nvidia-smi blokuje pętlę ~50 ms raz na sekundę; wątek, jeśli zaniża FPS
+            cur, mx = gpu_freq()
+            if cur is not None and fps is None:
+                freqs.append(cur)
+        g.glClearColor(0.05, 0.05, 0.1, 1)
+        g.glClear(0x4000 | 0x100)
+        g.glLoadIdentity()
+        g.glTranslatef(0, 0, -32)
+        g.glRotatef(t * 20, 0.3, 1, 0.1)
+        for i in range(grid):
+            for j in range(grid):
+                for k in range(grid):
+                    g.glPushMatrix()
+                    g.glTranslatef((i - grid / 2) * 2.5, (j - grid / 2) * 2.5, (k - grid / 2) * 2.5)
+                    g.glRotatef(t * 90 + i * 30, 1, j, k)
+                    g.glScalef(0.5, 0.5, 0.5)
+                    g.glColor3f(i / grid, j / grid, 0.5 + 0.5 * math.sin(t + k))
+                    g.glCallList(cube)
+                    g.glPopMatrix()
+        clock = f"GPU: {cur} / {mx or '?'} MHz" if cur is not None else "GPU: taktowanie nieznane"
+        text(f"FPS: {live:.0f}   {clock}" if live is not None else clock, True)
+        if fps is not None:
+            text(f"Średnio {fps:.0f} FPS. Czy obraz jest czysty, bez pasków i migających pikseli?  "
+                 "T = tak,  N = nie", False)
+        pygame.display.flip()
+        frames += 1
+        sec_frames += 1
+    pygame.quit()
+    return {**info, "fps": fps, "operator": op, "mhz": (min(freqs), max(freqs), mx) if freqs else None}
+
+
+def gpu_verdict(cards, r, min_fps=GPU_MIN_FPS):
+    """(ok, szczegóły) z listy kart i wyniku gpu_render."""
+    desc = "; ".join(f"{c['nazwa']} ({c['sterownik'] or 'brak sterownika'}"
+                     f"{f', {c['vram']} MB' if c['vram'] else ''})" for c in cards) or "nie wykryto karty"
+    if "blad" in r:
+        return False, f"{desc}. Błąd OpenGL: {r['blad']}"
+    errs = [e for bad, e in ((not cards, "brak karty"),
+                             (any(not c["sterownik"] for c in cards), "brak sterownika"),
+                             (any(s in r["renderer"].lower() for s in SOFT_GL), "renderowanie programowe"),
+                             (r["fps"] is None or r["fps"] < min_fps, f"FPS poniżej {min_fps}"),
+                             (r["operator"] == "artefakty", "artefakty"),
+                             (r["operator"] == "przerwano", "przerwano")) if bad]
+    clk = f", taktowanie {r['mhz'][0]}–{r['mhz'][1]} / {r['mhz'][2] or '?'} MHz" if r.get("mhz") else ""
+    fps = f"{r['fps']:.0f}" if r["fps"] is not None else "-"
+    return not errs, (f"{desc}. OpenGL: {r['renderer']}, średnio {fps} FPS{clk}. Ocena operatora: "
+                      f"{'OK' if r['operator'] == 'ok' else r['operator']}" + (f". Błędy: {', '.join(errs)}" if errs else ""))
+
+
+def test_gpu(sec=15):
+    cards = gpu_cards()
+    ctx = mp.get_context("spawn")  # bez fork: dziecko nie dziedziczy połączenia Tk z serwerem X
+    q = ctx.Queue()
+    p = ctx.Process(target=gpu_render, args=(q, sec), daemon=True)
+    p.start()
+    r = None
+    while r is None:
+        try:
+            r = q.get(timeout=0.5)
+        except queue.Empty:
+            if not p.is_alive():
+                try:
+                    r = q.get(timeout=1)
+                except queue.Empty:
+                    r = {"blad": f"proces testu zakończył się (kod {p.exitcode})"}
+    p.join(5)
+    return gpu_verdict(cards, r)
+
+
 # ---------------------------------------------------------------- Raport
 SKIP = "POMINIĘTY"
 
@@ -829,9 +1052,9 @@ def report(info, operator, repair, results, names):
 
 
 # ---------------------------------------------------------------- GUI
-TESTS = [("CPU", "cpu"), ("RAM", "ram"), ("Dysk", "disk"), ("Bateria", "bat"), ("Zasilacz", "chg"),
-         ("LAN", "lan"), ("Wi-Fi", "wifi"), ("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"),
-         ("Porty USB", "usb"), ("Kamera", "cam"), ("Dźwięk", "snd"), ("Mikrofon", "mic")]
+TESTS = [("CPU", "cpu"), ("RAM", "ram"), ("GPU", "gpu"), ("Dysk", "disk"), ("Bateria", "bat"),
+         ("Zasilacz", "chg"), ("LAN", "lan"), ("Wi-Fi", "wifi"), ("Klawiatura", "kbd"), ("Touchpad", "tp"),
+         ("Ekran", "scr"), ("Porty USB", "usb"), ("Kamera", "cam"), ("Mikrofon", "mic"), ("Dźwięk", "snd")]
 NAMES = {iid: name for name, iid in TESTS}
 CHOSEN = os.path.join(OUT, "wybrane_testy.json")
 ICONS = os.path.join(os.path.dirname(AUDIO), "icons")
@@ -943,7 +1166,7 @@ class App:
             elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera(self.root)
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
-                                 "bat": test_battery, "disk": test_disk}[iid])
+                                 "bat": test_battery, "disk": test_disk, "gpu": test_gpu}[iid])
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
         ok, det = r
