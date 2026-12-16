@@ -64,4 +64,7 @@ assert ok and "300–1300 / 1350 MHz" in det, det
 assert not tester.gpu_verdict(card, {**gr, "renderer": "llvmpipe (LLVM 20)"})[0]
 assert not tester.gpu_verdict(card, {**gr, "fps": 12.0})[0] and not tester.gpu_verdict(card, {**gr, "operator": "artefakty"})[0]
 assert not tester.gpu_verdict([], gr)[0] and not tester.gpu_verdict(card, {"blad": "x"})[0]
+import glob, rth_libstdcxx
+assert all(rth_libstdcxx.glibcxx(p) >= 29 for p in glob.glob("/usr/lib/x86_64-linux-gnu/libstdc++.so.6"))
+assert rth_libstdcxx.glibcxx("/nie/ma") == 0
 print("OK")
