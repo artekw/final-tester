@@ -844,6 +844,7 @@ class App:
         os.makedirs(OUT, exist_ok=True)
         self.root = r = tk.Tk()
         r.title("Final Tester")
+        r.iconphoto(True, tk.PhotoImage(file=os.path.join(ICONS, "cpu.png")))  # ikona okna = CPU
         self.results, self.details = {}, {}
         self.info = sysinfo()
         info = "\n".join(f"{k}: {v}" for k, v in self.info.items())
