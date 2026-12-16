@@ -32,7 +32,7 @@ jobs:
       - run: python test_logic.py
       - run: echo "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}" > version.txt
         shell: bash  # PowerShell zapisałby UTF-16
-      - run: pyinstaller --onefile --windowed --add-data "audioLR.wav:." --add-data "version.txt:." --add-data "icons:icons" --add-data "fonts:fonts" --name FinalTester tester.py
+      - run: pyinstaller --onefile --windowed --add-data "audioLR.wav:." --add-data "version.txt:." --add-data "icons:icons" --add-data "fonts:fonts" --runtime-hook rth_libstdcxx.py --name FinalTester tester.py
       - uses: actions/upload-artifact@v4
         with:
           name: FinalTester-linux
