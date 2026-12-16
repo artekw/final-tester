@@ -827,12 +827,12 @@ class App:
                 on = set(json.load(fh)) & set(NAMES)
         except (OSError, ValueError):
             on = set(NAMES)
-        # siatka kafelków: klik w ikonę = uruchom test, ptaszek = wybór do serii
+        # siatka kafelków: klik w ikonę = uruchom test, ptaszek = wybór do kolejki
         grid = tk.Frame(r, padx=10, pady=5)
         grid.pack()
         self.tiles, self.vars = {}, {}
         for i, (name, iid) in enumerate(TESTS):
-            t = tk.Frame(grid, highlightthickness=1, highlightbackground="#ccc")
+            t = tk.Frame(grid)
             t.grid(row=i // COLS, column=i % COLS, padx=8, pady=8)
             img = tk.PhotoImage(file=os.path.join(ICONS, f"{iid}.png"))
             lab = tk.Label(t, image=img, text=f"{name}\n", compound="top", font=("Segoe UI", 11),
@@ -840,14 +840,14 @@ class App:
             lab.img = img
             lab.pack()
             self.vars[iid] = v = tk.BooleanVar(r, iid in on)
-            chk = tk.Checkbutton(t, text="w serii", variable=v, command=self.save_choice, takefocus=False,
+            chk = tk.Checkbutton(t, text="w kolejce", variable=v, command=self.save_choice, takefocus=False,
                                  highlightthickness=0, bd=0)
             chk.pack()
             lab.bind("<Button-1>", lambda e, i=iid: self.run_one(i))
             for w in (t, lab, chk):
                 w.bind("<Enter>", lambda e, i=iid: self.hint.set(f"{NAMES[i]}: {self.details.get(i, 'kliknij, aby uruchomić')}"))
             self.tiles[iid] = (t, lab, chk)
-            self.paint(iid, "", "white")
+            self.paint(iid, "", r.cget("bg"))
         self.hint = tk.StringVar(r, "Kliknij ikonę, aby uruchomić test. Najedź na kafelek, aby zobaczyć szczegóły.")
         ttk.Label(r, textvariable=self.hint, wraplength=780, padding=(10, 0)).pack(fill="x")
         b = ttk.Frame(r, padding=10)

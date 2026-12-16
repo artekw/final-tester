@@ -38,7 +38,7 @@ CI buduje też plik `FinalTester` dla Linuksa (artefakt FinalTester-linux). Uruc
 
 Raport: `FinalTester Raporty\raport_<nr naprawy, a gdy go brak nr seryjny>_<data>.pdf` w folderze obok FinalTester.exe (otwiera się automatycznie).
 Okno główne to siatka kafelków z ikonami. Kolor kafelka = wynik (zielony OK, czerwony błąd, żółty pominięty), szczegóły pokazują się pod siatką po najechaniu na kafelek.
-Wybór testów: ptaszek „w serii” na kafelku (przycisk „Zaznacz wszystkie / żaden”). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `FinalTester Raporty\wybrane_testy.json`.
+Wybór testów: ptaszek „w kolejce” na kafelku (przycisk „Zaznacz wszystkie / żaden”). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `FinalTester Raporty\wybrane_testy.json`.
 Pojedynczy test: kliknij jego ikonę.
 Przed każdym testem w trybie „Uruchom wybrane” pojawia się okno Start / Pomiń / Przerwij (Enter = Start). Pominięty test ma w raporcie wynik POMINIĘTY i nie zmienia wyniku na negatywny.
 „Uruchom niezaliczone” powtarza tylko wybrane testy z błędem, pominięte i niewykonane, a potem generuje raport.
