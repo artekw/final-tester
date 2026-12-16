@@ -282,6 +282,8 @@ def key_id(keysym, keycode, state):
         return "Alt_R"
     if keycode == 13 and state & EXTENDED:
         return "KP_Enter"
+    if keycode == 108:  # VK_SEPARATOR: kropka/przecinek numeryczny w części układów (np. polskim)
+        return 110
     return keysym if keysym in MODS else keycode
 
 
@@ -293,7 +295,11 @@ LINUX_KEYS = {"Escape": 27, "grave": 192, "minus": 189, "equal": 187, "BackSpace
               "Left": 37, "Down": 40, "Right": 39, "Num_Lock": 144, "KP_Divide": 111, "KP_Multiply": 106,
               "KP_Subtract": 109, "KP_Add": 107, "KP_Decimal": 110, "Super_L": "Win_L", "Super_R": "Win_R",
               "ISO_Level3_Shift": "Alt_R", **{f"F{i}": 111 + i for i in range(1, 13)},
-              **{f"KP_{i}": 96 + i for i in range(10)}}
+              **{f"KP_{i}": 96 + i for i in range(10)},
+              # polski układ: kropka numeryczna = KP_Separator; bez NumLock blok daje KP_Delete, KP_End...
+              "KP_Separator": 110, "KP_Delete": 110,
+              **{k: 96 + i for i, k in enumerate(("KP_Insert", "KP_End", "KP_Down", "KP_Next", "KP_Left",
+                                                  "KP_Begin", "KP_Right", "KP_Home", "KP_Up", "KP_Prior"))}}
 
 
 def linux_key(keysym):
