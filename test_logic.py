@@ -43,4 +43,9 @@ assert not missing, missing
 assert os.path.isfile(tester.font_path(True)) and os.path.isfile(tester.font_path(False))
 assert tester.linux_key("KP_Separator") == tester.linux_key("KP_Decimal") == tester.key_id("KP_Separator", 108, 0) == 110
 assert tester.linux_key("KP_End") == 97
+tester.glob.glob, g0 = (lambda p: ["wlan0"]), tester.glob.glob
+tester.run, r0 = (lambda *a: " :40:Sasiad\n*:72:Dom\\:5G\n"), tester.run
+ok, det = tester.test_wifi_linux()
+assert ok and "Widoczne sieci: 2" in det and "Połączono: Dom:5G, sygnał 72%" in det, det
+tester.glob.glob, tester.run = g0, r0
 print("OK")

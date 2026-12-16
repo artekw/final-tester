@@ -128,16 +128,17 @@ def wifi_nets(out):
 def test_wifi_linux():
     if not glob.glob("/sys/class/net/*/wireless"):
         return False, "Nie wykryto karty Wi-Fi"
-    rows = [r.split(":") for r in run("nmcli", "-t", "-f", "ACTIVE,SIGNAL,SSID", "dev", "wifi", "list",
+    # IN-USE = "*" przy połączonej sieci; ACTIVE odpada, bo nmcli tłumaczy yes/no ("tak" po polsku)
+    rows = [r.split(":", 2) for r in run("nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "dev", "wifi", "list",
                                       "--rescan", "yes").splitlines()]
     nets = len(rows)
-    act = next((r for r in rows if r[0] == "yes"), None)
+    act = next((r for r in rows if r[0] == "*"), None)
     try:
         socket.create_connection(("8.8.8.8", 53), 3).close()
         net = True
     except OSError:
         net = False
-    return nets > 0, (f"Widoczne sieci: {nets}. Połączono: {':'.join(act[2:]) + f', sygnał {act[1]}%' if act else 'nie'}."
+    return nets > 0, (f"Widoczne sieci: {nets}. Połączono: {act[2].replace(chr(92) + ':', ':') + f', sygnał {act[1]}%' if act else 'nie'}."
                       f" Internet: {'tak' if net else 'nie'}")
 
 
