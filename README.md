@@ -30,20 +30,20 @@ Program nie wymaga instalacji. Wystarczy skopiować go na pendrive i uruchomić 
 
 | | Test | Co robisz / co robi program |
 |---|---|---|
-| 🧠 | **CPU** | Obciąża procesor przez 20 sekund i sprawdza, czy liczy bez błędów |
-| 💾 | **RAM** | Sprawdza pamięć wzorcami testowymi |
-| 🗄️ | **Dysk** | Sprawdza kondycję i zużycie dysku oraz mierzy szybkość zapisu |
-| 🔋 | **Bateria** | Pokazuje, ile zostało z fabrycznej pojemności (poniżej 60% = błąd) |
-| 🔌 | **Zasilacz** | Odłączasz i podłączasz zasilacz, a program sprawdza, czy bateria się ładuje |
-| 🌐 | **LAN** | Wpinasz kabel sieciowy, a program sprawdza połączenie i jego prędkość |
-| 📶 | **Wi-Fi** | Sprawdza, czy karta widzi sieci, jaki jest sygnał i czy działa internet |
-| ⌨️ | **Klawiatura** | Naciskasz każdy klawisz, a sprawdzone klawisze robią się zielone na ekranie |
-| 🖐️ | **Touchpad** | Przesuwasz palcem po polach, klikasz lewym i prawym przyciskiem i przewijasz |
-| 🖥️ | **Ekran** | Ekran wyświetla kolejne kolory, a ty szukasz martwych pikseli i przebarwień |
-| 🔗 | **Porty USB** | Wkładasz pendrive po kolei do każdego portu |
-| 📷 | **Kamera** | Widzisz podgląd na żywo i oceniasz obraz |
-| 🔊 | **Dźwięk** | Słuchasz próbki z lewego i prawego głośnika |
-| 🎙️ | **Mikrofon** | Mówisz, a twój głos słychać na żywo z głośników |
+| <img src="icons/cpu.png" width="32"> | **CPU** | Obciąża procesor przez 20 sekund i sprawdza, czy liczy bez błędów |
+| <img src="icons/ram.png" width="32"> | **RAM** | Sprawdza pamięć wzorcami testowymi |
+| <img src="icons/disk.png" width="32"> | **Dysk** | Sprawdza kondycję i zużycie dysku oraz mierzy szybkość zapisu |
+| <img src="icons/bat.png" width="32"> | **Bateria** | Pokazuje, ile zostało z fabrycznej pojemności (poniżej 60% = błąd) |
+| <img src="icons/chg.png" width="32"> | **Zasilacz** | Odłączasz i podłączasz zasilacz, a program sprawdza, czy bateria się ładuje |
+| <img src="icons/lan.png" width="32"> | **LAN** | Wpinasz kabel sieciowy, a program sprawdza połączenie i jego prędkość |
+| <img src="icons/wifi.png" width="32"> | **Wi-Fi** | Sprawdza, czy karta widzi sieci, jaki jest sygnał i czy działa internet |
+| <img src="icons/kbd.png" width="32"> | **Klawiatura** | Naciskasz każdy klawisz, a sprawdzone klawisze robią się zielone na ekranie |
+| <img src="icons/tp.png" width="32"> | **Touchpad** | Przesuwasz palcem po polach, klikasz lewym i prawym przyciskiem i przewijasz |
+| <img src="icons/scr.png" width="32"> | **Ekran** | Ekran wyświetla kolejne kolory, a ty szukasz martwych pikseli i przebarwień |
+| <img src="icons/usb.png" width="32"> | **Porty USB** | Wkładasz pendrive po kolei do każdego portu |
+| <img src="icons/cam.png" width="32"> | **Kamera** | Widzisz podgląd na żywo i oceniasz obraz |
+| <img src="icons/snd.png" width="32"> | **Dźwięk** | Słuchasz próbki z lewego i prawego głośnika |
+| <img src="icons/mic.png" width="32"> | **Mikrofon** | Mówisz, a twój głos słychać na żywo z głośników |
 
 ## Raport
 
