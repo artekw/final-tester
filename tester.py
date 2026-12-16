@@ -183,54 +183,80 @@ def test_screen(root):
 
 
 # ---------------------------------------------------------------- Klawiatura
-# (etykieta, id[, szerokość]); id = Windows virtual-key code albo keysym dla modyfikatorów
+# (etykieta, id[, szerokość[, wysokość]]) w jednostkach klawisza; id None = przerwa.
+# id = Windows virtual-key code albo keysym dla modyfikatorów. Układ ANSI (US).
 L = lambda s: [(c, ord(c)) for c in s]
-KEYS = [
-    [("Esc", 27)] + [(f"F{i}", 111 + i) for i in range(1, 13)] +
-    [("PrtSc", 44), ("Ins", 45), ("Del", 46)],
-    [("`", 192)] + L("1234567890") + [("-", 189), ("=", 187), ("⌫", 8, 2)],
-    [("Tab", 9, 1.5)] + L("QWERTYUIOP") + [("[", 219), ("]", 221), ("\\", 220, 1.5)],
-    [("Caps", 20, 1.8)] + L("ASDFGHJKL") + [(";", 186), ("'", 222), ("Enter", 13, 2.2)],
-    [("Shift", "Shift_L", 2.3)] + L("ZXCVBNM") + [(",", 188), (".", 190), ("/", 191),
-                                                    ("Shift", "Shift_R", 2.7)],
-    [("Ctrl", "Control_L", 1.5), ("Win", "Win_L", 1.2), ("Alt", "Alt_L", 1.2), ("Spacja", 32, 6),
-     ("Alt", "Alt_R", 1.2), ("Ctrl", "Control_R", 1.5), ("←", 37), ("↑", 38), ("↓", 40), ("→", 39)],
-    [("Home", 36), ("End", 35), ("PgUp", 33), ("PgDn", 34)],
-]
+G = lambda w: (None, None, w)  # przerwa
+
+
+def lay(x, y, row):
+    """Rozkłada rząd klawiszy od pozycji (x, y): zwraca (etykieta, id, x, y, szer., wys.)."""
+    out = []
+    for lbl, kid, *wh in row:
+        w, h = (wh + [1, 1])[:2] if wh else (1, 1)
+        if kid is not None:
+            out.append((lbl, kid, x, y, w, h))
+        x += w
+    return out
+
+
+R = [0, 1.25, 2.25, 3.25, 4.25, 5.25]  # y rzędów; odstęp pod F-ami
+KEYS = (
+    lay(0, R[0], [("Esc", 27), G(1)] + [(f"F{i}", 111 + i) for i in range(1, 5)] + [G(.5)] +
+        [(f"F{i}", 111 + i) for i in range(5, 9)] + [G(.5)] + [(f"F{i}", 111 + i) for i in range(9, 13)]) +
+    lay(0, R[1], [("`", 192)] + L("1234567890") + [("-", 189), ("=", 187), ("Backspace", 8, 2)]) +
+    lay(0, R[2], [("Tab", 9, 1.5)] + L("QWERTYUIOP") + [("[", 219), ("]", 221), ("\\", 220, 1.5)]) +
+    lay(0, R[3], [("Caps Lock", 20, 1.75)] + L("ASDFGHJKL") + [(";", 186), ("'", 222), ("Enter", 13, 2.25)]) +
+    lay(0, R[4], [("Shift", "Shift_L", 2.25)] + L("ZXCVBNM") + [(",", 188), (".", 190), ("/", 191),
+                                                              ("Shift", "Shift_R", 2.75)]) +
+    lay(0, R[5], [("Ctrl", "Control_L", 1.5), G(1), ("Win", "Win_L", 1.25), ("Alt", "Alt_L", 1.25),
+                  ("Spacja", 32, 5.5), ("Alt", "Alt_R", 1.25), ("Win", "Win_R", 1.25), G(1),
+                  ("Ctrl", "Control_R", 1.5)]) +  # Fn nie dociera do systemu - pomijamy
+    lay(15.5, R[0], [("PrtSc", 44), ("ScrLk", 145), ("Pause", 19)]) +
+    lay(15.5, R[1], [("Ins", 45), ("Home", 36), ("PgUp", 33)]) +
+    lay(15.5, R[2], [("Del", 46), ("End", 35), ("PgDn", 34)]) +
+    lay(16.5, R[4], [("↑", 38)]) +
+    lay(15.5, R[5], [("←", 37), ("↓", 40), ("→", 39)])
+)
 # Blok numeryczny przy włączonym NumLock: cyfry mają własne kody VK 96-105
-NUMPAD = [
-    [("Num", 144), ("/", 111), ("*", 106), ("-", 109)],
-    [("7", 103), ("8", 104), ("9", 105), ("+", 107)],
-    [("4", 100), ("5", 101), ("6", 102)],
-    [("1", 97), ("2", 98), ("3", 99), ("Enter", "KP_Enter")],  # ponytail: Tk zgłasza Enter z numerycznej jako KP_Enter; jeśli nie, operator zatwierdzi brak
-    [("0", 96, 2), (",", 110)],
-]
+NUMPAD = (
+    lay(19, R[1], [("Num", 144), ("/", 111), ("*", 106), ("-", 109)]) +
+    lay(19, R[2], [("7", 103), ("8", 104), ("9", 105), ("+", 107, 1, 2)]) +
+    lay(19, R[3], [("4", 100), ("5", 101), ("6", 102)]) +
+    lay(19, R[4], [("1", 97), ("2", 98), ("3", 99), ("Enter", "KP_Enter", 1, 2)]) +
+    lay(19, R[5], [("0", 96, 2), (".", 110)])
+)
 MODS = {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Win_L", "Win_R", "KP_Enter"}
+EXTENDED = 0x40000  # Tk/Windows: bit klawisza rozszerzonego w e.state (Enter z numerycznej = Enter + ten bit)
+
+
+def key_id(keysym, keycode, state):
+    """Id klawisza z testu dla zdarzenia Tk."""
+    if keysym == "Alt_R" or (keysym == "Control_L" and state & 0x20000):  # AltGr = Ctrl+Alt
+        return "Alt_R"
+    if keycode == 13 and state & EXTENDED:
+        return "KP_Enter"
+    return keysym if keysym in MODS else keycode
 
 
 def test_keyboard(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test klawiatury - naciśnij każdy klawisz")
     win.grab_set()
-    top = tk.Frame(win)
-    top.pack()
-    main, pad = tk.Frame(top), tk.Frame(top)
-    main.pack(side="left", anchor="n")
-    pad.pack(side="left", anchor="n", padx=(15, 0))
+    U = 46  # px na jednostkę klawisza
+    board = tk.Frame(win, width=int(23 * U), height=int(6.25 * U))
+    board.pack()
 
-    def draw(parent, layout):
+    def draw(layout):
         out = {}
-        for row in layout:
-            f = tk.Frame(parent)
-            f.pack(anchor="w")
-            for lbl, kid, *w in row:
-                lab = tk.Label(f, text=lbl, width=int(4 * (w[0] if w else 1)), height=2,
-                               relief="raised", bg="#ddd", font=("Segoe UI", 10))
-                lab.pack(side="left", padx=2, pady=2)
-                out[kid] = (lbl, lab)
+        for lbl, kid, x, y, w, h in layout:
+            lab = tk.Label(board, text=lbl, relief="raised", bg="#ddd", font=("Segoe UI", 9), wraplength=int(w * U) - 6)
+            geo = dict(x=int(x * U) + 2, y=int(y * U) + 2, width=int(w * U) - 4, height=int(h * U) - 4)
+            lab.place(**geo)
+            out[kid] = (lbl, lab, geo)
         return out
 
-    main_keys, pad_keys = draw(main, KEYS), draw(pad, NUMPAD)
+    main_keys, pad_keys = draw(KEYS), draw(NUMPAD)
     labels = {}
     has_pad = tk.BooleanVar(win, True)
     hit = set()
@@ -238,11 +264,9 @@ def test_keyboard(root):
     def toggle():
         labels.clear()
         labels.update(main_keys)
-        if has_pad.get():
-            labels.update(pad_keys)
-            pad.pack(side="left", anchor="n", padx=(15, 0))
-        else:
-            pad.pack_forget()
+        labels.update(pad_keys if has_pad.get() else {})
+        for _, lab, geo in pad_keys.values():
+            lab.place(**geo) if has_pad.get() else lab.place_forget()
         hit.intersection_update(labels)
         status.configure(text=f"Przetestowano {len(hit)}/{len(labels)}")
 
@@ -253,9 +277,7 @@ def test_keyboard(root):
     toggle()
 
     def key(e):
-        kid = e.keysym if e.keysym in MODS else e.keycode
-        if kid == "Alt_R" or (kid == "Control_L" and e.state & 0x20000):  # AltGr = Ctrl+Alt
-            kid = "Alt_R"
+        kid = key_id(e.keysym, e.keycode, e.state)
         if kid in labels:
             hit.add(kid)
             labels[kid][1].configure(bg="#4c4")

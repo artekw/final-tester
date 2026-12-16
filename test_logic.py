@@ -11,8 +11,9 @@ assert not tester.judge_disks([{"Stan": "Warning"}])[0] and not tester.judge_dis
 assert tester.charge_state("6", 50) == (True, "ładuje")
 assert tester.charge_state("2 25000", 50) == (True, "ładuje 25.0 W")
 assert tester.charge_state("2", 99)[0] is True and tester.charge_state("2", 50)[0] is None
-ids = [k for row in tester.KEYS + tester.NUMPAD for _, k, *w in row]
-assert len(ids) == len(set(ids)) == 100
+ids = [k[1] for k in tester.KEYS + tester.NUMPAD]
+assert len(ids) == len(set(ids)) == 103
+assert tester.key_id("Return", 13, tester.EXTENDED) == "KP_Enter" and tester.key_id("Return", 13, 0) == 13
 names, iids = [n for n, _ in tester.TESTS], set(tester.NAMES)
 allok = {n: (True, "") for n in names}
 assert tester.verdict(allok, names) and tester.pending(allok, iids) == []
