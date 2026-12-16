@@ -3,7 +3,7 @@
 **Szybkie testy końcowe laptopa po naprawie, zakończone raportem PDF.**
 Jeden program na pendrive: uruchamiasz, klikasz w ikony i po kilku minutach wiesz, czy laptop jest sprawny.
 
-![Okno główne Final Tester](docs/okno-glowne.png)
+![Okno główne Final Tester](docs/okno.png)
 
 ## Pobieranie
 
