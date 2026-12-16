@@ -862,7 +862,7 @@ CUBE = [((0, 0, 1), [(-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]),
         ((-1, 0, 0), [(-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)])]
 
 
-def torus(g, rings=96, sides=48, r1=1.0, r2=0.4):
+def torus(g, rings=160, sides=80, r1=1.0, r2=0.4):
     """Gęsty torus (rings*sides czworokątów) do testu obciążeniowego."""
     for i in range(rings):
         g.glBegin(8)  # QUAD_STRIP
@@ -903,6 +903,7 @@ def _gpu_render(sec, heavy=False, grid=7):
     g.glFrustum.argtypes = g.glOrtho.argtypes = [ctypes.c_double] * 6
     g.glGetString.restype = ctypes.c_char_p
     if heavy and WIN:  # Windows: wglSwapIntervalEXT(0)
+        g.wglGetProcAddress.restype = ctypes.c_void_p  # domyślny int ucinał 64-bitowy adres -> access violation
         swap = g.wglGetProcAddress(b"wglSwapIntervalEXT")
         if swap:
             ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_int)(swap)(0)
@@ -952,7 +953,18 @@ def _gpu_render(sec, heavy=False, grid=7):
     start = sec_start = time.time()
     frames = sec_frames = 0
     live = fps = op = None
-    cur, mx, temp = gpu_sensors()
+    # czujniki w osobnym wątku: nvidia-smi na Windowsie trwa setki ms i szarpało animacją co sekundę.
+    # Na Windowsie tylko nvidia-smi, więc gdy rysuje inna karta (hybryda z Intelem), jej dane byłyby mylące.
+    own = not WIN or "nvidia" in info["renderer"].lower()
+    sens, stop = {"v": gpu_sensors() if own else (None, None, None)}, threading.Event()
+
+    def poll():
+        while not stop.wait(1):
+            sens["v"] = gpu_sensors()
+
+    if own:
+        threading.Thread(target=poll, daemon=True).start()
+    cur, mx, temp = sens["v"]
     freqs = [cur] if cur is not None else []
     temps = [temp] if temp is not None else []
     while op is None:
@@ -967,8 +979,7 @@ def _gpu_render(sec, heavy=False, grid=7):
             fps = frames / t
         if now - sec_start >= 1:  # FPS i taktowanie co sekundę
             live, sec_start, sec_frames = sec_frames / (now - sec_start), now, 0
-            # ponytail: nvidia-smi blokuje pętlę ~50 ms raz na sekundę; wątek, jeśli zaniża FPS
-            cur, mx, temp = gpu_sensors()
+            cur, mx, temp = sens["v"]
             if fps is None:
                 freqs += [cur] if cur is not None else []
                 temps += [temp] if temp is not None else []
@@ -999,6 +1010,7 @@ def _gpu_render(sec, heavy=False, grid=7):
         pygame.display.flip()
         frames += 1
         sec_frames += 1
+    stop.set()
     pygame.quit()
     return {**info, "fps": fps, "operator": op, "mhz": (min(freqs), max(freqs), mx) if freqs else None,
             "temp": max(temps) if temps else None, "obciazenie": heavy}
