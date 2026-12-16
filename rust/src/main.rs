@@ -16,6 +16,7 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title("Final Tester")
         .subscription(App::subscription)
+        .settings(iced::Settings { default_text_size: 18.into(), ..Default::default() })
         .window(window::Settings {
             size: Size::new(1150.0, 740.0),
             icon: window::icon::from_rgba(include_bytes!("../assets/icon64.rgba").to_vec(), 64, 64).ok(),
@@ -710,8 +711,8 @@ impl App {
         .align_y(Center);
         let head = row![
             checkbox(self.on.len() == TESTS.len()).on_toggle(Msg::ToggleAll).width(30),
-            text("Test").width(110),
-            text("Wynik").width(100),
+            text("Test").width(120),
+            text("Wynik").width(110),
             text("Szczegóły").width(Fill),
         ]
         .spacing(8)
@@ -726,10 +727,10 @@ impl App {
             container(
                 row![
                     checkbox(self.on.contains(id)).on_toggle(move |b| Msg::Toggle(id, b)).width(30),
-                    text(name).width(110),
-                    text(wynik).width(100),
-                    text(det).width(Fill).size(13),
-                    button(text("Uruchom").size(14)).padding([2, 10]).on_press(Msg::RunOne(id)),
+                    text(name).width(120),
+                    text(wynik).width(110),
+                    text(det).width(Fill).size(15),
+                    button(text("Uruchom").size(17)).padding([3, 14]).on_press(Msg::RunOne(id)),
                 ]
                 .spacing(8)
                 .align_y(Center),
