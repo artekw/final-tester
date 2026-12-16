@@ -14,6 +14,10 @@ Najnowszą wersję pobierzesz z zakładki [Releases](https://github.com/artekw/f
 
 Program nie wymaga instalacji. Wystarczy skopiować go na pendrive i uruchomić na testowanym laptopie.
 
+> **Windows może ostrzegać, że to wirus. To fałszywy alarm.**
+> Program nie ma podpisu cyfrowego i jest spakowany w jeden plik, więc Windows Defender lub SmartScreen czasem go blokuje. Program jest budowany automatycznie na GitHubie z kodu dostępnego w tym repozytorium.
+> Jeśli zobaczysz okno „System Windows ochronił ten komputer”, kliknij **Więcej informacji**, a potem **Uruchom mimo to**. Jeśli Defender usunie plik, przywróć go w **Zabezpieczenia Windows → Ochrona przed wirusami i zagrożeniami → Historia ochrony**.
+
 ## Jak używać
 
 1. Wpisz swoje imię (operator) i numer naprawy.
