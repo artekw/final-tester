@@ -63,6 +63,9 @@ ok, det = tester.gpu_verdict(card, gr)
 assert ok and "300–1300 / 1350 MHz" in det, det
 assert not tester.gpu_verdict(card, {**gr, "renderer": "llvmpipe (LLVM 20)"})[0]
 assert not tester.gpu_verdict(card, {**gr, "fps": 12.0})[0] and not tester.gpu_verdict(card, {**gr, "operator": "artefakty"})[0]
+ok, det = tester.gpu_verdict(card, {**gr, "fps": 12.0, "obciazenie": True, "temp": 80})
+assert ok and det.startswith("Test obciążeniowy") and "80 °C" in det, det
+assert not tester.gpu_verdict(card, {**gr, "temp": 96})[0] and not tester.gpu_verdict(card, {**gr, "operator": "przegrzanie"})[0]
 assert not tester.gpu_verdict([], gr)[0] and not tester.gpu_verdict(card, {"blad": "x"})[0]
 import glob, rth_libstdcxx
 assert all(rth_libstdcxx.glibcxx(p) >= 29 for p in glob.glob("/usr/lib/x86_64-linux-gnu/libstdc++.so.6"))

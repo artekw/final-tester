@@ -771,6 +771,8 @@ def test_lan(root):
 # ---------------------------------------------------------------- GPU
 SOFT_GL = ("llvmpipe", "softpipe", "swrast", "software rasterizer", "gdi generic", "basic render")
 GPU_MIN_FPS = 30
+GPU_STRESS_SEC = 120
+GPU_MAX_TEMP = 95  # °C: test obciążeniowy przerywa się i kończy błędem
 
 
 def lspci_gpus(out):
@@ -809,26 +811,45 @@ def mhz(text):
     return int(digits) if digits else None
 
 
-def gpu_freq():
-    """(bieżące, maksymalne) taktowanie GPU w MHz albo (None, None)."""
+def hwmon_temp(card):
+    """Temperatura karty z hwmon (amdgpu, nouveau, xe) w °C albo None."""
+    t = sorted(glob.glob(card + "/device/hwmon/hwmon*/temp1_input"))
+    return int(sysfs(t[0])) // 1000 if t and sysfs(t[0]).isdigit() else None
+
+
+def package_temp():
+    """Zintegrowany Intel nie ma czujnika GPU, ale siedzi w tym samym układzie co CPU: temperatura pakietu."""
+    try:
+        sens = psutil.sensors_temperatures()
+    except AttributeError:  # Windows
+        return None
+    for name in ("coretemp", "k10temp", "zenpower"):
+        if sens.get(name):
+            return int(max(t.current for t in sens[name]))
+    return None
+
+
+def gpu_sensors():
+    """(bieżące MHz, maksymalne MHz, temperatura °C); None tam, gdzie nie da się odczytać."""
     for card in ([] if WIN else sorted(glob.glob("/sys/class/drm/card[0-9]"))):
         # Intel: act = faktyczne, ale w uśpieniu (RC6) między klatkami daje 0, wtedy cur = ustawione przez sterownik
         act = sysfs(card + "/gt_act_freq_mhz")  # i915
         if act:
             return (mhz(act) or mhz(sysfs(card + "/gt_cur_freq_mhz")),
-                    mhz(sysfs(card + "/gt_RP0_freq_mhz") or sysfs(card + "/gt_max_freq_mhz")))
+                    mhz(sysfs(card + "/gt_RP0_freq_mhz") or sysfs(card + "/gt_max_freq_mhz")), package_temp())
         xe = card + "/device/tile0/gt0/freq0"  # xe
         if os.path.isdir(xe):
-            return mhz(sysfs(xe + "/act_freq")) or mhz(sysfs(xe + "/cur_freq")), mhz(sysfs(xe + "/rp0_freq"))
+            return (mhz(sysfs(xe + "/act_freq")) or mhz(sysfs(xe + "/cur_freq")), mhz(sysfs(xe + "/rp0_freq")),
+                    hwmon_temp(card) or package_temp())
         sclk = sysfs(card + "/device/pp_dpm_sclk").splitlines()  # AMD: aktywny poziom z '*', ostatni = maksimum
         if sclk:
-            return mhz(next((l for l in sclk if "*" in l), "")), mhz(sclk[-1])
+            return mhz(next((l for l in sclk if "*" in l), "")), mhz(sclk[-1]), hwmon_temp(card)
     try:  # NVIDIA (Windows i sterownik własnościowy na Linuksie)
-        cur, mx = run("nvidia-smi", "--query-gpu=clocks.gr,clocks.max.gr", "--format=csv,noheader,nounits") \
-            .splitlines()[0].split(",")
-        return int(cur), int(mx)
+        cur, mx, temp = run("nvidia-smi", "--query-gpu=clocks.gr,clocks.max.gr,temperature.gpu",
+                            "--format=csv,noheader,nounits").splitlines()[0].split(",")
+        return int(cur), int(mx), int(temp)
     except (IndexError, ValueError):
-        return None, None
+        return None, None, None
 
 
 GL_FLOATS = {"glRotatef": 4, "glTranslatef": 3, "glScalef": 3, "glColor3f": 3, "glNormal3f": 3, "glVertex3f": 3,
@@ -841,18 +862,34 @@ CUBE = [((0, 0, 1), [(-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)]),
         ((-1, 0, 0), [(-1, -1, -1), (-1, -1, 1), (-1, 1, 1), (-1, 1, -1)])]
 
 
-def gpu_render(q, sec):
+def torus(g, rings=96, sides=48, r1=1.0, r2=0.4):
+    """Gęsty torus (rings*sides czworokątów) do testu obciążeniowego."""
+    for i in range(rings):
+        g.glBegin(8)  # QUAD_STRIP
+        for j in range(sides + 1):
+            for a in (2 * math.pi * i / rings, 2 * math.pi * (i + 1) / rings):
+                b = 2 * math.pi * j / sides
+                nx, ny, nz = math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), math.sin(b)
+                g.glNormal3f(nx, ny, nz)
+                g.glVertex3f((r1 + r2 * math.cos(b)) * math.cos(a), (r1 + r2 * math.cos(b)) * math.sin(a), r2 * nz)
+        g.glEnd()
+
+
+def gpu_render(q, sec, heavy=False):
     """Osobny proces (SDL i Tk w jednym procesie się gryzą): pełnoekranowa scena OpenGL, FPS i taktowanie
-    na żywo, na końcu ocena operatora T/N. Wynik dict w kolejce q."""
+    na żywo, na końcu ocena operatora T/N. heavy = test obciążeniowy: gęste torusy, bez limitu FPS,
+    przerwanie przy GPU_MAX_TEMP. Wynik dict w kolejce q."""
     try:
-        q.put(_gpu_render(sec))
+        q.put(_gpu_render(sec, heavy))
     except Exception as e:
         q.put({"blad": str(e)})
 
 
-def _gpu_render(sec, grid=7):
+def _gpu_render(sec, heavy=False, grid=7):
     import ctypes, ctypes.util
     os.environ["PYGAME_HIDE_SUPPORT_PROMPT"] = "1"
+    if heavy:  # bez synchronizacji z odświeżaniem ekranu: Mesa i NVIDIA na Linuksie
+        os.environ.update(vblank_mode="0", __GL_SYNC_TO_VBLANK="0")
     import pygame
     pygame.display.init()
     pygame.font.init()
@@ -865,6 +902,10 @@ def _gpu_render(sec, grid=7):
         getattr(g, name).argtypes = [ctypes.c_float] * n
     g.glFrustum.argtypes = g.glOrtho.argtypes = [ctypes.c_double] * 6
     g.glGetString.restype = ctypes.c_char_p
+    if heavy and WIN:  # Windows: wglSwapIntervalEXT(0)
+        swap = g.wglGetProcAddress(b"wglSwapIntervalEXT")
+        if swap:
+            ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_int)(swap)(0)
     info = {k: (g.glGetString(v) or b"?").decode(errors="replace")
             for k, v in (("renderer", 0x1F01), ("vendor", 0x1F00), ("wersja", 0x1F02))}
     g.glViewport(0, 0, w, h)
@@ -877,12 +918,15 @@ def _gpu_render(sec, grid=7):
     g.glLightfv(0x4000, 0x1203, (ctypes.c_float * 4)(5, 5, 10, 1))
     cube = g.glGenLists(1)
     g.glNewList(cube, 0x1300)
-    g.glBegin(7)  # QUADS
-    for nrm, verts in CUBE:
-        g.glNormal3f(*nrm)
-        for v in verts:
-            g.glVertex3f(*v)
-    g.glEnd()
+    if heavy:
+        torus(g)
+    else:
+        g.glBegin(7)  # QUADS
+        for nrm, verts in CUBE:
+            g.glNormal3f(*nrm)
+            for v in verts:
+                g.glVertex3f(*v)
+        g.glEnd()
     g.glEndList()
     font = pygame.font.Font(font_path(True), 28)
 
@@ -908,13 +952,14 @@ def _gpu_render(sec, grid=7):
     start = sec_start = time.time()
     frames = sec_frames = 0
     live = fps = op = None
-    cur, mx = gpu_freq()
+    cur, mx, temp = gpu_sensors()
     freqs = [cur] if cur is not None else []
+    temps = [temp] if temp is not None else []
     while op is None:
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT or (ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE):
                 op = "przerwano"
-            elif ev.type == pygame.KEYDOWN and fps is not None and ev.key in (pygame.K_t, pygame.K_n):
+            elif ev.type == pygame.KEYDOWN and fps is not None and op is None and ev.key in (pygame.K_t, pygame.K_n):
                 op = "ok" if ev.key == pygame.K_t else "artefakty"
         now = time.time()
         t = now - start
@@ -923,9 +968,13 @@ def _gpu_render(sec, grid=7):
         if now - sec_start >= 1:  # FPS i taktowanie co sekundę
             live, sec_start, sec_frames = sec_frames / (now - sec_start), now, 0
             # ponytail: nvidia-smi blokuje pętlę ~50 ms raz na sekundę; wątek, jeśli zaniża FPS
-            cur, mx = gpu_freq()
-            if cur is not None and fps is None:
-                freqs.append(cur)
+            cur, mx, temp = gpu_sensors()
+            if fps is None:
+                freqs += [cur] if cur is not None else []
+                temps += [temp] if temp is not None else []
+            if heavy and temp is not None and temp >= GPU_MAX_TEMP:
+                fps, op = frames / t, "przegrzanie"
+                break
         g.glClearColor(0.05, 0.05, 0.1, 1)
         g.glClear(0x4000 | 0x100)
         g.glLoadIdentity()
@@ -942,19 +991,22 @@ def _gpu_render(sec, grid=7):
                     g.glCallList(cube)
                     g.glPopMatrix()
         clock = f"GPU: {cur} / {mx or '?'} MHz" if cur is not None else "GPU: taktowanie nieznane"
+        clock += f"   {temp} °C" if temp is not None else ""
+        clock += f"   pozostało {max(0, sec - t):.0f} s" if heavy and fps is None else ""
         text(f"FPS: {live:.0f}   {clock}" if live is not None else clock, True)
         if fps is not None:
-            text(f"Średnio {fps:.0f} FPS. Czy obraz jest czysty, bez pasków i migających pikseli?  "
-                 "T = tak,  N = nie", False)
+            text(f"Średnio {fps:.0f} FPS. Obraz bez pasków i migających pikseli?  T = tak,  N = nie", False)
         pygame.display.flip()
         frames += 1
         sec_frames += 1
     pygame.quit()
-    return {**info, "fps": fps, "operator": op, "mhz": (min(freqs), max(freqs), mx) if freqs else None}
+    return {**info, "fps": fps, "operator": op, "mhz": (min(freqs), max(freqs), mx) if freqs else None,
+            "temp": max(temps) if temps else None, "obciazenie": heavy}
 
 
 def gpu_verdict(cards, r, min_fps=GPU_MIN_FPS):
-    """(ok, szczegóły) z listy kart i wyniku gpu_render."""
+    """(ok, szczegóły) z listy kart i wyniku gpu_render. W teście obciążeniowym FPS nie jest kryterium."""
+    min_fps = 0 if r.get("obciazenie") else min_fps
     desc = "; ".join(f"{c['nazwa']} ({c['sterownik'] or 'brak sterownika'}"
                      f"{f', {c['vram']} MB' if c['vram'] else ''})" for c in cards) or "nie wykryto karty"
     if "blad" in r:
@@ -963,19 +1015,23 @@ def gpu_verdict(cards, r, min_fps=GPU_MIN_FPS):
                              (any(not c["sterownik"] for c in cards), "brak sterownika"),
                              (any(s in r["renderer"].lower() for s in SOFT_GL), "renderowanie programowe"),
                              (r["fps"] is None or r["fps"] < min_fps, f"FPS poniżej {min_fps}"),
+                             ((r.get("temp") or 0) >= GPU_MAX_TEMP, f"przegrzanie (≥ {GPU_MAX_TEMP} °C)"),
                              (r["operator"] == "artefakty", "artefakty"),
-                             (r["operator"] == "przerwano", "przerwano")) if bad]
+                             (r["operator"] == "przerwano", "przerwano"),
+                             (r["operator"] == "przegrzanie", "przerwano z powodu temperatury")) if bad]
     clk = f", taktowanie {r['mhz'][0]}–{r['mhz'][1]} / {r['mhz'][2] or '?'} MHz" if r.get("mhz") else ""
+    clk += f", temp. maks. {r['temp']} °C" if r.get("temp") is not None else ""
     fps = f"{r['fps']:.0f}" if r["fps"] is not None else "-"
-    return not errs, (f"{desc}. OpenGL: {r['renderer']}, średnio {fps} FPS{clk}. Ocena operatora: "
+    mode = "Test obciążeniowy. " if r.get("obciazenie") else ""
+    return not errs, (f"{mode}{desc}. OpenGL: {r['renderer']}, średnio {fps} FPS{clk}. Ocena operatora: "
                       f"{'OK' if r['operator'] == 'ok' else r['operator']}" + (f". Błędy: {', '.join(errs)}" if errs else ""))
 
 
-def test_gpu(sec=15):
+def test_gpu(sec=15, heavy=False):
     cards = gpu_cards()
     ctx = mp.get_context("spawn")  # bez fork: dziecko nie dziedziczy połączenia Tk z serwerem X
     q = ctx.Queue()
-    p = ctx.Process(target=gpu_render, args=(q, sec), daemon=True)
+    p = ctx.Process(target=gpu_render, args=(q, sec, heavy), daemon=True)
     p.start()
     r = None
     while r is None:
@@ -1177,8 +1233,12 @@ class App:
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera(self.root)
+            elif iid == "gpu":
+                heavy = messagebox.askyesno("Test GPU", f"Uruchomić test obciążeniowy ({GPU_STRESS_SEC // 60} min, "
+                                            "pełne obciążenie karty)?\n\nNie = szybki test (15 s).")
+                r = self.bg(lambda: test_gpu(GPU_STRESS_SEC, True) if heavy else test_gpu())
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
-                                 "bat": test_battery, "disk": test_disk, "gpu": test_gpu}[iid])
+                                 "bat": test_battery, "disk": test_disk}[iid])
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
         ok, det = r
