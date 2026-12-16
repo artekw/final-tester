@@ -1,0 +1,24 @@
+name: rust-build
+on:
+  push:
+    paths: ["rust/**", "audioLR.mp3", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: cargo test --release
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FinalTester-rust-${{ runner.os }}
+          path: rust/target/release/FinalTester${{ runner.os == 'Windows' && '.exe' || '' }}
