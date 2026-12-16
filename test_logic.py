@@ -20,7 +20,7 @@ assert tester.verdict(allok, names) and tester.pending(allok, iids) == []
 skip = {**allok, "Kamera": (None, "pominięty")}
 assert tester.verdict(skip, names) and tester.pending(skip, iids) == ["cam"]
 bad = {**skip, "RAM": (False, "")}
-assert not tester.verdict(bad, names) and tester.pending(bad, iids) == ["cam", "ram"]
+assert not tester.verdict(bad, names) and tester.pending(bad, iids) == ["ram", "cam"]
 assert tester.verdict(bad, ["Kamera", "CPU"]) and tester.pending(bad, {"ram", "cpu"}) == ["ram"]
 assert not tester.verdict({"Kamera": (True, "")}, names) and not tester.verdict({n: (None, "") for n in names}, names)
 assert len(tester.pending({}, iids)) == len(names)
@@ -35,4 +35,5 @@ assert tester.lan_link({"Ethernet": N(isup=False, speed=0)}, {}, ["Ethernet"]) i
 assert tester.wifi_nets("SSID 1 : Dom\n    Network type : Infrastructure\nSSID 2 : Biuro\n") == 2
 assert tester.wifi_nets("Network shell commands need location permission to access WLAN information. "
                         "ms-settings:privacy-location") is None
+assert all(os.path.isfile(os.path.join(tester.ICONS, f"{i}.png")) for i in tester.NAMES)
 print("OK")

@@ -26,7 +26,7 @@ Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każd
 | Bateria | Naładowanie, zasilacz, pojemność obecna vs fabryczna i cykle (`powercfg /batteryreport`) | kondycja ≥ 60% (`MIN_HEALTH`) |
 | Ekran | Pełny ekran w kolorach R/G/B/biały/czarny/szary (klik/spacja) | operator potwierdzi brak martwych pikseli |
 | Kamera | Podgląd na żywo, SPACJA = OK, ESC = błąd | jest obraz i operator wcisnął SPACJĘ |
-| Ładowanie | Odłącz i podłącz zasilacz; program wykrywa oba zdarzenia i sprawdza, czy bateria się ładuje (gdy Windows nie potwierdzi, pyta operatora) | wykryte odłączenie, podłączenie i ładowanie (lub pełna bateria) |
+| Zasilacz | Odłącz i podłącz zasilacz; program wykrywa oba zdarzenia i sprawdza, czy bateria się ładuje (gdy Windows nie potwierdzi, pyta operatora) | wykryte odłączenie, podłączenie i ładowanie (lub pełna bateria) |
 | Dysk | Stan SMART dysków (zdrowie, zużycie SSD, godziny pracy, błędy odczytu) i zapis 512 MB z pomiarem szybkości | stan Healthy, zużycie < 80% (`MAX_DISK_WEAR`), 0 błędów |
 | RAM | Zapis/odczyt do 1 GB wzorcami 55/AA/00/FF, lista modułów | brak błędów wzorców |
 | CPU | 20 s obciążenia wszystkich wątków SHA-256 z weryfikacją wyników | 0 błędów obliczeń |
@@ -34,8 +34,9 @@ Wynik: `dist\FinalTester.exe`. Gotowy plik buduje też GitHub Actions przy każd
 | LAN | Wykrywa przewodową kartę sieciową, czeka na podłączenie kabla, podaje prędkość linku i czy DHCP przydzielił adres (czeka do 10 s, sam adres nie trafia do raportu) | jest link na porcie LAN |
 
 Raport: `FinalTester Raporty\raport_<nr naprawy, a gdy go brak nr seryjny>_<data>.pdf` w folderze obok FinalTester.exe (otwiera się automatycznie).
-Wybór testów: kliknij ☑/☐ w kolumnie „Wybór” (nagłówek = wszystkie/żaden). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `FinalTester Raporty\wybrane_testy.json`.
-Pojedynczy test: zaznacz w tabeli i dwuklik.
+Okno główne to siatka kafelków z ikonami. Kolor kafelka = wynik (zielony OK, czerwony błąd, żółty pominięty), szczegóły pokazują się pod siatką po najechaniu na kafelek.
+Wybór testów: ptaszek „w serii” na kafelku (przycisk „Zaznacz wszystkie / żaden”). „Uruchom wybrane” wykonuje tylko zaznaczone, raport i wynik obejmują tylko je. Wybór zapamiętuje się w `FinalTester Raporty\wybrane_testy.json`.
+Pojedynczy test: kliknij jego ikonę.
 Przed każdym testem w trybie „Uruchom wybrane” pojawia się okno Start / Pomiń / Przerwij (Enter = Start). Pominięty test ma w raporcie wynik POMINIĘTY i nie zmienia wyniku na negatywny.
 „Uruchom niezaliczone” powtarza tylko wybrane testy z błędem, pominięte i niewykonane, a potem generuje raport.
 Na laptopie nie zostają pliki z testów: raport baterii i plik próbny dysku są kasowane od razu, nagranie z mikrofonu jest tylko w pamięci.

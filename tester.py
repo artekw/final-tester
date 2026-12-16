@@ -689,12 +689,14 @@ def report(info, operator, repair, results, names):
 
 
 # ---------------------------------------------------------------- GUI
-TESTS = [("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"), ("Kamera", "cam"),
-         ("Dźwięk", "snd"), ("Mikrofon", "mic"), ("Porty USB", "usb"), ("Bateria", "bat"),
-         ("Ładowanie", "chg"), ("Dysk", "disk"), ("RAM", "ram"), ("CPU", "cpu"), ("Wi-Fi", "wifi"),
-         ("LAN", "lan")]
+TESTS = [("CPU", "cpu"), ("RAM", "ram"), ("Dysk", "disk"), ("Bateria", "bat"), ("Zasilacz", "chg"),
+         ("LAN", "lan"), ("Wi-Fi", "wifi"), ("Klawiatura", "kbd"), ("Touchpad", "tp"), ("Ekran", "scr"),
+         ("Porty USB", "usb"), ("Kamera", "cam"), ("Dźwięk", "snd"), ("Mikrofon", "mic")]
 NAMES = {iid: name for name, iid in TESTS}
 CHOSEN = os.path.join(OUT, "wybrane_testy.json")
+ICONS = os.path.join(os.path.dirname(AUDIO), "icons")
+COLS = 5
+COLORS = {True: ("OK", "#cfc"), False: ("BŁĄD", "#fcc"), None: (SKIP, "#ffc")}
 
 
 class App:
@@ -702,7 +704,7 @@ class App:
         os.makedirs(OUT, exist_ok=True)
         self.root = r = tk.Tk()
         r.title("Final Tester")
-        self.results = {}
+        self.results, self.details = {}, {}
         self.info = sysinfo()
         info = "\n".join(f"{k}: {v}" for k, v in self.info.items())
         ttk.Label(r, text=info, justify="left", padding=10).pack(anchor="w")
@@ -716,44 +718,66 @@ class App:
         self.repair.pack(side="left", padx=5)
         try:
             with open(CHOSEN) as fh:
-                self.on = set(json.load(fh)) & set(NAMES)
+                on = set(json.load(fh)) & set(NAMES)
         except (OSError, ValueError):
-            self.on = set(NAMES)
-        self.tree = ttk.Treeview(r, columns=("x", "w", "d"), height=len(TESTS))
-        for c, t, w in (("#0", "Test", 100), ("x", "Wybór", 50), ("w", "Wynik", 70), ("d", "Szczegóły", 600)):
-            self.tree.heading(c, text=t)
-            self.tree.column(c, width=w, stretch=c == "d")
-        self.tree.heading("x", command=lambda: self.choose(*NAMES) if self.on != set(NAMES) else self.choose())
-        for name, iid in TESTS:
-            self.tree.insert("", "end", iid=iid, text=name, values=("", "-", ""))
-        self.choose(*self.on)
-        self.tree.bind("<Button-1>", lambda e: self.tree.identify_column(e.x) == "#1" and
-                       self.tree.identify_region(e.x, e.y) == "cell" and
-                       self.choose(*(self.on ^ {self.tree.identify_row(e.y)})))
-        self.tree.tag_configure("ok", background="#cfc")
-        self.tree.tag_configure("bad", background="#fcc")
-        self.tree.tag_configure("skip", background="#ffc")
-        self.tree.pack(fill="both", expand=True, padx=10, pady=10)
-        self.tree.bind("<Double-1>", lambda e: self.run_one(self.tree.focus()))
+            on = set(NAMES)
+        # siatka kafelków: klik w ikonę = uruchom test, ptaszek = wybór do serii
+        grid = tk.Frame(r, padx=10, pady=5)
+        grid.pack()
+        self.tiles, self.vars = {}, {}
+        for i, (name, iid) in enumerate(TESTS):
+            t = tk.Frame(grid, highlightthickness=1, highlightbackground="#ccc")
+            t.grid(row=i // COLS, column=i % COLS, padx=8, pady=8)
+            img = tk.PhotoImage(file=os.path.join(ICONS, f"{iid}.png"))
+            lab = tk.Label(t, image=img, text=f"{name}\n", compound="top", font=("Segoe UI", 11),
+                           width=130, height=110, cursor="hand2")
+            lab.img = img
+            lab.pack()
+            self.vars[iid] = v = tk.BooleanVar(r, iid in on)
+            chk = tk.Checkbutton(t, text="w serii", variable=v, command=self.save_choice, takefocus=False,
+                                 highlightthickness=0, bd=0)
+            chk.pack()
+            lab.bind("<Button-1>", lambda e, i=iid: self.run_one(i))
+            for w in (t, lab, chk):
+                w.bind("<Enter>", lambda e, i=iid: self.hint.set(f"{NAMES[i]}: {self.details.get(i, 'kliknij, aby uruchomić')}"))
+            self.tiles[iid] = (t, lab, chk)
+            self.paint(iid, "", "white")
+        self.hint = tk.StringVar(r, "Kliknij ikonę, aby uruchomić test. Najedź na kafelek, aby zobaczyć szczegóły.")
+        ttk.Label(r, textvariable=self.hint, wraplength=780, padding=(10, 0)).pack(fill="x")
         b = ttk.Frame(r, padding=10)
         b.pack(fill="x")
-        ttk.Label(b, text="Kliknij ☑/☐, aby wybrać testy (nagłówek „Wybór” = wszystkie/żaden)").pack(anchor="w")
         ttk.Button(b, text="Uruchom wybrane", command=self.run_all).pack(side="left")
         ttk.Button(b, text="Uruchom niezaliczone",
                    command=lambda: self.run_all(pending(self.results, self.on))).pack(side="left", padx=5)
-        ttk.Button(b, text="Uruchom zaznaczony",
-                   command=lambda: self.run_one(self.tree.focus())).pack(side="left", padx=5)
+        ttk.Button(b, text="Zaznacz wszystkie / żaden", command=self.toggle_all).pack(side="left")
         ttk.Button(b, text="Generuj raport PDF", command=self.pdf).pack(side="right")
 
-    def choose(self, *iids):
-        self.on = set(iids)
-        for iid in NAMES:
-            self.tree.set(iid, "x", "☑" if iid in self.on else "☐")
+    @property
+    def on(self):
+        return {iid for iid, v in self.vars.items() if v.get()}
+
+    def toggle_all(self):
+        all_on = self.on == set(NAMES)
+        for v in self.vars.values():
+            v.set(not all_on)
+        self.save_choice()
+
+    def save_choice(self):
         try:
             with open(CHOSEN, "w") as fh:
                 json.dump(sorted(self.on), fh)
         except OSError:
             pass
+
+    def paint(self, iid, word, color, det=None):
+        t, lab, chk = self.tiles[iid]
+        for w in (t, lab, chk):
+            w.configure(bg=color)
+        chk.configure(activebackground=color, selectcolor="white")
+        lab.configure(text=f"{NAMES[iid]}\n{word}")
+        if det is not None:
+            self.details[iid] = det
+            self.hint.set(f"{NAMES[iid]}: {det}")
 
     def bg(self, fn):
         out = {}
@@ -765,12 +789,7 @@ class App:
         return out.get("r", (False, "Błąd wykonania testu"))
 
     def run_one(self, iid):
-        if not iid:
-            return
-        name = NAMES[iid]
-        self.tree.set(iid, "w", "…")
-        self.tree.set(iid, "d", "w toku")
-        self.tree.item(iid, tags=())
+        self.paint(iid, "…", "#def", "w toku")
         self.root.update()
         try:
             if iid == "kbd": r = test_keyboard(self.root)
@@ -787,10 +806,8 @@ class App:
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
         ok, det = r
-        self.results[name] = (ok, det)
-        self.tree.set(iid, "w", "OK" if ok else "BŁĄD")
-        self.tree.set(iid, "d", det)
-        self.tree.item(iid, tags=("ok" if ok else "bad",))
+        self.results[NAMES[iid]] = (ok, det)
+        self.paint(iid, *COLORS[bool(ok)], det)
 
     def ask_next(self, iid):
         """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Enter/Spacja = Start, ale dopiero
@@ -825,9 +842,7 @@ class App:
                 return
             if a == "skip":
                 self.results[NAMES[iid]] = (None, "pominięty przez operatora")
-                self.tree.set(iid, "w", SKIP)
-                self.tree.set(iid, "d", "pominięty przez operatora")
-                self.tree.item(iid, tags=("skip",))
+                self.paint(iid, *COLORS[None], "pominięty przez operatora")
             else:
                 self.run_one(iid)
         self.pdf()
