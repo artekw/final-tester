@@ -55,6 +55,17 @@ def sysinfo():
         return {"System": sys.platform}
 
 
+def modal(win):
+    """Okno modalne. Linux/X11: grab na jeszcze niewidocznym oknie rzuca 'grab failed: window not viewable'
+    i zostaje puste okno, więc najpierw czekamy na jego wyświetlenie."""
+    win.update_idletasks()
+    try:
+        win.wait_visibility()
+        win.grab_set()
+    except tk.TclError:  # inny program trzyma grab - test i tak działa, tylko bez blokady okna głównego
+        pass
+
+
 # ---------------------------------------------------------------- RAM
 def test_ram():
     vm = psutil.virtual_memory()
@@ -295,7 +306,7 @@ def linux_key(keysym):
 def test_keyboard(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test klawiatury - naciśnij każdy klawisz")
-    win.grab_set()
+    modal(win)
     U = 46  # px na jednostkę klawisza
     board = tk.Frame(win, width=int(23 * U), height=int(6.25 * U))
     board.pack()
@@ -455,7 +466,7 @@ def test_mic(root, rate=44100):
 def test_touchpad(root):
     win = tk.Toplevel(root, padx=10, pady=10)
     win.title("Test touchpada - odłącz mysz USB")
-    win.grab_set()
+    modal(win)
     tk.Label(win, text="Przeciągnij palcem po wszystkich polach, kliknij lewym i prawym "
                        "przyciskiem, przewiń dwoma palcami.").pack()
     cols, rows, cw, ch = 4, 3, 170, 130
@@ -575,7 +586,7 @@ def poll_dialog(root, title, tick, buttons):
     """tick(msg, action) co 0,5 s; action = None, wartość przycisku albo 'close'. Zwraca (ok, opis) na koniec."""
     win = tk.Toplevel(root, padx=30, pady=20)
     win.title(title)
-    win.grab_set()
+    modal(win)
     msg = tk.Label(win, font=("Segoe UI", 14), wraplength=520, justify="center", width=40, height=4)
     msg.pack()
     res = {}
@@ -909,7 +920,7 @@ class App:
         przy puszczeniu klawisza, żeby puszczenie nie trafiło do testu klawiatury."""
         win = tk.Toplevel(self.root, padx=30, pady=20)
         win.title("Następny test")
-        win.grab_set()
+        modal(win)
         tk.Label(win, text=f"Następny test: {NAMES[iid]}", font=("Segoe UI", 14)).pack()
         res = {"r": "stop"}
         b = tk.Frame(win)
