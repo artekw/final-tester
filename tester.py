@@ -1,6 +1,6 @@
 """Final Tester - testy końcowe laptopa (Windows) z raportem PDF."""
 import ctypes, datetime, hashlib, json, math, multiprocessing as mp, os, re, socket
-import glob, subprocess, sys, tempfile, threading, time, wave
+import glob, shutil, subprocess, sys, tempfile, threading, time, wave
 import tkinter as tk
 from tkinter import messagebox, simpledialog, ttk
 
@@ -745,7 +745,7 @@ def pending(results, chosen):
 
 def font_path(bold):
     for p in (r"C:\Windows\Fonts\arialbd.ttf" if bold else r"C:\Windows\Fonts\arial.ttf",
-              f"/usr/share/fonts/truetype/dejavu/DejaVuSans{'-Bold' if bold else ''}.ttf"):
+              os.path.join(os.path.dirname(AUDIO), "fonts", f"DejaVuSans{'-Bold' if bold else ''}.ttf")):
         if os.path.exists(p):
             return p
     raise FileNotFoundError("Brak czcionki TTF z polskimi znakami")
@@ -950,6 +950,9 @@ class App:
             return messagebox.showerror("Raport", str(e))
         if WIN:
             os.startfile(path)
+        else:
+            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
+                if shutil.which("xdg-open") else None
         messagebox.showinfo("Raport", f"Zapisano:\n{path}")
 
 

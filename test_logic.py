@@ -40,4 +40,5 @@ assert tester.linux_key("a") == 65 and tester.linux_key("7") == 55 and tester.li
 assert tester.linux_key("F12") == 123 and tester.linux_key("Super_L") == "Win_L" and tester.linux_key("Shift_R") == "Shift_R"
 missing = set(ids) - ({tester.linux_key(k) for k in tester.LINUX_KEYS} | {ord(c) for c in "QWERTYUIOPASDFGHJKLZXCVBNM0123456789"} | tester.MODS)
 assert not missing, missing
+assert os.path.isfile(tester.font_path(True)) and os.path.isfile(tester.font_path(False))
 print("OK")
