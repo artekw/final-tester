@@ -376,13 +376,20 @@ def test_keyboard(root):
         if ok is None:
             ok = not missing or messagebox.askyesno(
                 "Klawiatura", f"Nie wciśnięto: {', '.join(missing)}\n\nUznać test za zaliczony?", parent=win)
-        res["r"] = (ok, "Działa" if ok else
+        res["r"] = (ok, "Sprawna" if ok else
                     f"Nie działają: {', '.join(missing)}" if missing else "Nie działa")
         win.destroy()
+
+    def clear():
+        hit.clear()
+        for _, lab, _ in (*main_keys.values(), *pad_keys.values()):
+            lab.configure(bg="#ddd")
+        status.configure(text=f"Przetestowano 0/{len(labels)}")
 
     b = tk.Frame(win)
     b.pack()
     ttk.Button(b, text="Zakończ test", command=done, takefocus=False).pack(side="left", padx=5)
+    ttk.Button(b, text="Wyczyść", command=clear, takefocus=False).pack(side="left", padx=5)
     ttk.Button(b, text="Klawiatura uszkodzona", command=lambda: done(False),
                takefocus=False).pack(side="left", padx=5)
     win.protocol("WM_DELETE_WINDOW", lambda: done(False))
