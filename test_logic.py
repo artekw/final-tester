@@ -67,6 +67,16 @@ ok, det = tester.gpu_verdict(card, {**gr, "fps": 12.0, "obciazenie": True, "temp
 assert ok and det.startswith("Test obciążeniowy") and "80 °C" in det, det
 assert not tester.gpu_verdict(card, {**gr, "temp": 96})[0] and not tester.gpu_verdict(card, {**gr, "operator": "przegrzanie"})[0]
 assert not tester.gpu_verdict([], gr)[0] and not tester.gpu_verdict(card, {"blad": "x"})[0]
+rows = tester.nv_smi("1650, 1750, 71, 98, 45.20, Not Active\n300, 1750, 40, 0, [N/A], Active\n")
+assert rows[0]["clocks.gr"] == 1650 and rows[1]["power.draw"] is None and rows[1][tester.NV_FIELDS[-1]] == "Active", rows
+cu = {"nr": 0, "nazwa": "RTX 3050", "iter": 900, "bledy": 0, "mhz": (1500.0, 1650.0, 1750.0), "temp": 80.0,
+      "util": 98.0, "moc": 45.0, "dlawienie": False}
+ok, det = tester.cuda_verdict({"karty": [cu], "sec": 120})
+assert ok and "1500–1650 / 1750 MHz" in det and "80 °C" in det, det
+for bad in ({"bledy": 2}, {"iter": 0}, {"temp": 96.0}, {"dlawienie": True}, {"blad": "x"}):
+    assert not tester.cuda_verdict({"karty": [{**cu, **bad}], "sec": 120})[0], bad
+assert not tester.cuda_verdict({"blad": "brak sterownika"})[0]
+assert "blad" in tester._cuda_burn(None, 1)  # w CI nie ma karty NVIDIA ani libcuda
 import glob, rth_libstdcxx
 assert all(rth_libstdcxx.glibcxx(p) >= 29 for p in glob.glob("/usr/lib/x86_64-linux-gnu/libstdc++.so.6"))
 assert rth_libstdcxx.glibcxx("/nie/ma") == 0

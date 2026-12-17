@@ -1039,24 +1039,225 @@ def gpu_verdict(cards, r, min_fps=GPU_MIN_FPS):
                       f"{'OK' if r['operator'] == 'ok' else r['operator']}" + (f". Błędy: {', '.join(errs)}" if errs else ""))
 
 
-def test_gpu(sec=15, heavy=False):
-    cards = gpu_cards()
+def in_process(target, args, tick=lambda msg: None):
+    """target(q, *args) w osobnym procesie, zwraca dict, który włożył do q. Napisy z q idą do tick
+    (postęp na żywo); tick(None) co 0,1 s, żeby okno mogło się odświeżać."""
     ctx = mp.get_context("spawn")  # bez fork: dziecko nie dziedziczy połączenia Tk z serwerem X
     q = ctx.Queue()
-    p = ctx.Process(target=gpu_render, args=(q, sec, heavy), daemon=True)
+    p = ctx.Process(target=target, args=(q, *args), daemon=True)
     p.start()
     r = None
-    while r is None:
+    while not isinstance(r, dict):
         try:
-            r = q.get(timeout=0.5)
+            r = q.get(timeout=0.1)
+            tick(r if isinstance(r, str) else None)
         except queue.Empty:
+            tick(None)
             if not p.is_alive():
                 try:
                     r = q.get(timeout=1)
                 except queue.Empty:
                     r = {"blad": f"proces testu zakończył się (kod {p.exitcode})"}
     p.join(5)
-    return gpu_verdict(cards, r)
+    return r
+
+
+def test_gpu(sec=15, heavy=False):
+    cards = gpu_cards()
+    return gpu_verdict(cards, in_process(gpu_render, (sec, heavy)))
+
+
+# Test obliczeniowy CUDA: port trybu frequency-max z github.com/shermanlo77/gpu-cpu-stress-tests
+# (gałąź fix-parallel-deadlock: każda karta we własnym wątku z własnym kontekstem). Zamiast cupy/pynvml
+# (setki MB, CUDA Toolkit) sterownik NVIDIA wprost przez ctypes: nvcuda.dll / libcuda.so.1, a jądro jako PTX,
+# który sterownik sam kompiluje. Dodatkowo wynik jądra jest deterministyczny, więc każda różnica między
+# przebiegami to błąd obliczeń (niestabilny układ / pamięć karty).
+BURN_PTX = rb"""
+.version 6.0
+.target sm_50
+.address_size 64
+.visible .entry burn(.param .u64 out, .param .u32 n, .param .u32 iters)
+{
+    .reg .pred %p<3>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<4>;
+    ld.param.u64 %rd1, [out];
+    ld.param.u32 %r1, [n];
+    ld.param.u32 %r2, [iters];
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %ctaid.x;
+    mov.u32 %r5, %tid.x;
+    mad.lo.s32 %r6, %r4, %r3, %r5;
+    setp.ge.s32 %p1, %r6, %r1;
+    @%p1 bra DONE;
+    cvt.rn.f32.s32 %f1, %r6;
+    fma.rn.f32 %f1, %f1, 0f358637BD, 0f3F000000;
+    mov.u32 %r7, 0;
+LOOP:
+    setp.ge.s32 %p2, %r7, %r2;
+    @%p2 bra STORE;
+    sin.approx.f32 %f2, %f1;
+    cos.approx.f32 %f3, %f1;
+    mul.f32 %f1, %f2, %f3;
+    ex2.approx.f32 %f2, %f1;
+    abs.f32 %f3, %f1;
+    add.f32 %f3, %f3, 0f3F800000;
+    lg2.approx.f32 %f3, %f3;
+    mul.f32 %f1, %f2, %f3;
+    fma.rn.f32 %f1, %f1, %f1, 0f3F800000;
+    rcp.approx.f32 %f1, %f1;
+    add.s32 %r7, %r7, 1;
+    bra LOOP;
+STORE:
+    cvta.to.global.u64 %rd2, %rd1;
+    mul.wide.s32 %rd3, %r6, 4;
+    add.s64 %rd2, %rd2, %rd3;
+    st.global.f32 [%rd2], %f1;
+DONE:
+    ret;
+}
+"""
+NV_FIELDS = ("clocks.gr", "clocks.max.gr", "temperature.gpu", "utilization.gpu", "power.draw",
+             "clocks_throttle_reasons.hw_slowdown")
+
+
+def nv_smi(out):
+    """Wiersze 'nvidia-smi --query-gpu=NV_FIELDS --format=csv,noheader,nounits' -> lista dict (None = brak)."""
+    def num(v):
+        try:
+            return float(v)
+        except ValueError:
+            return v.strip() if v.strip() in ("Active", "Not Active") else None
+    return [dict(zip(NV_FIELDS, map(num, line.split(",")))) for line in out.splitlines() if line.count(",") >= 5]
+
+
+def cuda_burn(q, sec):
+    try:
+        q.put(_cuda_burn(q, sec))
+    except Exception as e:
+        q.put({"blad": str(e)})
+
+
+def _cuda_burn(q, sec, n=1 << 20, block=256):
+    os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"  # numeracja jak w nvidia-smi
+    try:
+        cu = ctypes.WinDLL("nvcuda") if WIN else ctypes.CDLL("libcuda.so.1")
+    except OSError:
+        return {"blad": "brak sterownika NVIDIA z obsługą CUDA"}
+
+    def ck(rc, what):
+        if rc:
+            msg = ctypes.c_char_p()
+            cu.cuGetErrorString(rc, ctypes.byref(msg))
+            raise RuntimeError(f"{what}: {(msg.value or b'').decode()} ({rc})")
+
+    cu.cuMemAlloc_v2.argtypes = [ctypes.POINTER(ctypes.c_uint64), ctypes.c_size_t]
+    cu.cuMemcpyDtoH_v2.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_size_t]
+    cu.cuLaunchKernel.argtypes = [ctypes.c_void_p] + [ctypes.c_uint] * 7 + [ctypes.c_void_p] * 3
+    ck(cu.cuInit(0), "cuInit")
+    count = ctypes.c_int()
+    ck(cu.cuDeviceGetCount(ctypes.byref(count)), "cuDeviceGetCount")
+    if not count.value:
+        return {"blad": "brak karty z obsługą CUDA"}
+    stop, cards = threading.Event(), [{"nr": i, "iter": 0, "bledy": 0} for i in range(count.value)]
+
+    def burn(c):
+        dev, ctx, mod, fn, buf = ctypes.c_int(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_uint64()
+        try:
+            ck(cu.cuDeviceGet(ctypes.byref(dev), c["nr"]), "cuDeviceGet")
+            name = ctypes.create_string_buffer(100)
+            cu.cuDeviceGetName(name, 100, dev)
+            c["nazwa"] = name.value.decode(errors="replace")
+            ck(cu.cuCtxCreate_v2(ctypes.byref(ctx), 0, dev), "cuCtxCreate")  # kontekst bieżący dla tego wątku
+            ck(cu.cuModuleLoadData(ctypes.byref(mod), BURN_PTX), "cuModuleLoadData")
+            ck(cu.cuModuleGetFunction(ctypes.byref(fn), mod, b"burn"), "cuModuleGetFunction")
+            ck(cu.cuMemAlloc_v2(ctypes.byref(buf), n * 4), "cuMemAlloc")
+            iters, host, ref = ctypes.c_int(64), (ctypes.c_float * n)(), None
+            cn = ctypes.c_int(n)
+            args = (ctypes.c_void_p * 3)(*map(ctypes.addressof, (buf, cn, iters)))
+
+            def launch():
+                ck(cu.cuLaunchKernel(fn, (n + block - 1) // block, 1, 1, block, 1, 1, 0, None, args, None), "cuLaunchKernel")
+                ck(cu.cuCtxSynchronize(), "cuCtxSynchronize")
+
+            t = 0
+            while t < 0.05 and iters.value < 1 << 16:  # ~50 ms na wywołanie: Windows ubija jądra > 2 s (TDR)
+                iters.value *= 2
+                t0 = time.time()
+                launch()
+                t = time.time() - t0
+            last = 0
+            while not stop.is_set():
+                launch()
+                c["iter"] += 1
+                if time.time() - last >= 1:  # porównanie z pierwszym wynikiem co sekundę
+                    last = time.time()
+                    ck(cu.cuMemcpyDtoH_v2(host, buf, n * 4), "cuMemcpyDtoH")
+                    if ref is None:
+                        ref = bytes(host)
+                    elif bytes(host) != ref:
+                        c["bledy"] += 1
+        except Exception as e:
+            c["blad"] = str(e)
+        finally:
+            if ctx.value:
+                cu.cuCtxDestroy_v2(ctx)
+
+    threads = [threading.Thread(target=burn, args=(c,), daemon=True) for c in cards]
+    for t in threads:
+        t.start()
+    start, samples = time.time(), [[] for _ in cards]
+    while time.time() - start < sec and any(t.is_alive() for t in threads):
+        time.sleep(1)
+        rows = nv_smi(run("nvidia-smi", "--query-gpu=" + ",".join(NV_FIELDS), "--format=csv,noheader,nounits"))
+        for s, row in zip(samples, rows):
+            s.append(row)
+        hot = [r["temperature.gpu"] for r in rows if isinstance(r["temperature.gpu"], float)]
+        q.put("   ".join(f"{c.get('nazwa', 'GPU')}: {r['clocks.gr']:.0f} / {r['clocks.max.gr']:.0f} MHz, "
+                         f"{r['temperature.gpu']:.0f} °C, {r['utilization.gpu']:.0f}%"
+                         if all(isinstance(r[k], float) for k in NV_FIELDS[:4]) else c.get("nazwa", "GPU")
+                         for c, r in zip(cards, rows)) + f"   pozostało {max(0, sec - (time.time() - start)):.0f} s")
+        if hot and max(hot) >= GPU_MAX_TEMP:
+            for c in cards:
+                c["przegrzanie"] = True
+            break
+    stop.set()
+    for t in threads:
+        t.join(10)
+    for c, s in zip(cards, samples):
+        val = lambda k: [r[k] for r in s if isinstance(r[k], float)]
+        clk, mx = val("clocks.gr"), val("clocks.max.gr")
+        c.update(mhz=(min(clk), max(clk), mx[0] if mx else None) if clk else None,
+                 temp=max(val("temperature.gpu"), default=None), util=sum(val("utilization.gpu")) / len(s) if val("utilization.gpu") else None,
+                 moc=max(val("power.draw"), default=None), dlawienie=any(r["clocks_throttle_reasons.hw_slowdown"] == "Active" for r in s))
+    return {"karty": cards, "sec": round(time.time() - start)}
+
+
+def cuda_verdict(r):
+    """(ok, szczegóły) z wyniku cuda_burn."""
+    if "blad" in r:
+        return False, f"Test CUDA: {r['blad']}"
+    parts, ok = [], True
+    for c in r["karty"]:
+        errs = [e for bad, e in ((c.get("blad"), f"błąd CUDA: {c.get('blad')}"),
+                                 (c["bledy"], f"błędne wyniki obliczeń: {c['bledy']}"),
+                                 (not c["iter"], "jądro nie ruszyło"),
+                                 (c.get("przegrzanie") or (c.get("temp") or 0) >= GPU_MAX_TEMP, f"przegrzanie (≥ {GPU_MAX_TEMP} °C)"),
+                                 (c.get("dlawienie"), "sprzętowe dławienie taktowania (HW slowdown)")) if bad]
+        ok &= not errs
+        m = c.get("mhz")
+        d = f"{c.get('nazwa', 'GPU %d' % c['nr'])}: {c['iter']} przebiegów"
+        d += f", taktowanie {m[0]:.0f}–{m[1]:.0f} / {m[2] or 0:.0f} MHz" if m else ""
+        d += f", temp. maks. {c['temp']:.0f} °C" if c.get("temp") is not None else ""
+        d += f", obciążenie śr. {c['util']:.0f}%" if c.get("util") is not None else ""
+        d += f", moc maks. {c['moc']:.0f} W" if c.get("moc") is not None else ""
+        parts.append(d + (f". Błędy: {', '.join(errs)}" if errs else ""))
+    return ok, f"Test obliczeniowy CUDA ({r['sec']} s). " + "; ".join(parts)
+
+
+def test_cuda(sec=GPU_STRESS_SEC, tick=lambda msg: None):
+    return cuda_verdict(in_process(cuda_burn, (sec,), tick))
 
 
 # ---------------------------------------------------------------- Raport
@@ -1246,9 +1447,13 @@ class App:
             elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera(self.root)
             elif iid == "gpu":
-                heavy = messagebox.askyesno("Test GPU", f"Uruchomić test obciążeniowy ({GPU_STRESS_SEC // 60} min, "
-                                            "pełne obciążenie karty)?\n\nNie = szybki test (15 s).")
-                r = self.bg(lambda: test_gpu(GPU_STRESS_SEC, True) if heavy else test_gpu())
+                m = GPU_STRESS_SEC // 60
+                mode = self.choose("Test GPU", "Rodzaj testu GPU", ((f"Obciążeniowy OpenGL ({m} min)", "heavy"),
+                                   (f"Obliczeniowy CUDA, NVIDIA ({m} min)", "cuda"), ("Szybki (15 s)", "quick")))
+                if mode == "cuda":
+                    r = test_cuda(tick=lambda msg: (self.hint.set(f"CUDA: {msg}") if msg else None, self.root.update()))
+                else:
+                    r = self.bg(lambda: test_gpu(GPU_STRESS_SEC, True) if mode == "heavy" else test_gpu())
             else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
                                  "bat": test_battery, "disk": test_disk}[iid])
         except Exception as e:
@@ -1258,22 +1463,27 @@ class App:
         self.paint(iid, *COLORS[bool(ok)], det)
 
     def ask_next(self, iid):
-        """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'. Enter/Spacja = Start, ale dopiero
-        przy puszczeniu klawisza, żeby puszczenie nie trafiło do testu klawiatury."""
+        """Okno przed testem w trybie seryjnym: 'run', 'skip' albo 'stop'."""
+        return self.choose("Następny test", f"Następny test: {NAMES[iid]}",
+                           (("Start", "run"), ("Pomiń", "skip"), ("Przerwij", "stop")))
+
+    def choose(self, title, msg, options):
+        """Okno z przyciskami (napis, wartość); zwraca wartość, zamknięcie okna = ostatnia. Enter/Spacja =
+        pierwszy przycisk, ale dopiero przy puszczeniu klawisza, żeby puszczenie nie trafiło do testu klawiatury."""
         win = tk.Toplevel(self.root, padx=30, pady=20)
-        win.title("Następny test")
+        win.title(title)
         modal(win)
-        tk.Label(win, text=f"Następny test: {NAMES[iid]}", font=("Segoe UI", 14)).pack()
-        res = {"r": "stop"}
+        tk.Label(win, text=msg, font=("Segoe UI", 14)).pack()
+        res = {"r": options[-1][1]}
         b = tk.Frame(win)
         b.pack(pady=(10, 0))
-        for text, val in (("Start", "run"), ("Pomiń", "skip"), ("Przerwij", "stop")):
+        start = None
+        for text, val in options:
             btn = ttk.Button(b, text=text, takefocus=False,
                              command=lambda v=val: (res.update(r=v), win.destroy()))
             btn.pack(side="left", padx=5)
             btn.bind("<space>", lambda e: "break")  # ttk odpala przycisk już przy wciśnięciu
-            if val == "run":
-                start = btn
+            start = start or btn
         for k in ("<KeyRelease-Return>", "<KeyRelease-KP_Enter>", "<KeyRelease-space>"):
             win.bind(k, lambda e: start.invoke())
         start.focus_force()
