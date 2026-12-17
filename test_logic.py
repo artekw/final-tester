@@ -74,6 +74,20 @@ assert "temperatura nieznana" in tester.cpu_stress_verdict(4, [(1, 0)] * 4, [[99
 assert not tester.cpu_stress_verdict(4, [(10, 1)] * 4, [[99] * 4], [70], [], None, "x")[0]
 assert not tester.cpu_stress_verdict(4, [(10, 0)] * 4, [[99] * 4], [100], [], None, "x")[0]
 assert not tester.cpu_stress_verdict(4, [(10, 0)] * 4, [[99, 99, 99, 10]], [], [], None, "x")[0]
+class FakeADL:  # Overdrive8: GFXCLK (1) = 2100 MHz, TEMPERATURE_EDGE (8) = 63 °C
+    def ADL2_New_QueryPMLogData_Get(self, ctx, i, log):
+        log[1 + 2 * 1], log[2 + 2 * 1], log[1 + 2 * 8], log[2 + 2 * 8] = 1, 2100, 1, 63
+        return 0
+tester.ADL["r"] = (FakeADL(), None, 0)
+assert tester.adl_sensors() == (2100, None, 63), tester.adl_sensors()
+class OldADL:  # bez Overdrive8 i OverdriveN, Overdrive6 w tysięcznych stopnia
+    def ADL2_Overdrive6_Temperature_Get(self, ctx, i, t):
+        t._obj.value = 71000
+        return 0
+tester.ADL["r"] = (OldADL(), None, 0)
+assert tester.adl_sensors() == (None, None, 71), tester.adl_sensors()
+tester.ADL["r"] = None
+assert tester.adl_sensors() == (None, None, None)
 rows = tester.nv_smi("1650, 1750, 71, 98, 45.20, Not Active\n300, 1750, 40, 0, [N/A], Active\n")
 assert rows[0]["clocks.gr"] == 1650 and rows[1]["power.draw"] is None and rows[1][tester.NV_FIELDS[-1]] == "Active", rows
 cu = {"nr": 0, "nazwa": "RTX 3050", "iter": 900, "bledy": 0, "mhz": (1500.0, 1650.0, 1750.0), "temp": 80.0,

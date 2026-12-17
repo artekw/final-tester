@@ -884,6 +884,78 @@ def zone_temp():
     return max(k) if k else None
 
 
+class AdapterInfo(ctypes.Structure):  # adl_structures.h, wersja Windows
+    _fields_ = [("iSize", ctypes.c_int), ("iAdapterIndex", ctypes.c_int), ("strUDID", ctypes.c_char * 256),
+                ("iBusNumber", ctypes.c_int), ("iDeviceNumber", ctypes.c_int), ("iFunctionNumber", ctypes.c_int),
+                ("iVendorID", ctypes.c_int), ("strAdapterName", ctypes.c_char * 256),
+                ("strDisplayName", ctypes.c_char * 256), ("iPresent", ctypes.c_int), ("iExist", ctypes.c_int),
+                ("strDriverPath", ctypes.c_char * 256), ("strDriverPathExt", ctypes.c_char * 256),
+                ("strPNPString", ctypes.c_char * 256), ("iOSDisplayIndex", ctypes.c_int)]
+
+
+ADL = {}
+
+
+def adl_open():
+    """(dll, kontekst, indeks pierwszej aktywnej karty AMD) z atiadlxx.dll sterownika AMD; None bez karty AMD."""
+    if "r" in ADL:
+        return ADL["r"]
+    ADL["r"] = None
+    try:
+        dll = ctypes.WinDLL("atiadlxx")
+    except OSError:
+        return None
+    bufs = ADL["bufs"] = []  # pamięć dla ADL musi żyć tak długo jak kontekst
+
+    @ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_int)
+    def alloc(size):
+        bufs.append(ctypes.create_string_buffer(size))
+        return ctypes.addressof(bufs[-1])
+
+    ADL["alloc"], ctx, n = alloc, ctypes.c_void_p(), ctypes.c_int()
+    if dll.ADL2_Main_Control_Create(alloc, 1, ctypes.byref(ctx)) or dll.ADL2_Adapter_NumberOfAdapters_Get(ctx, ctypes.byref(n)) \
+            or n.value < 1:
+        return None
+    info = (AdapterInfo * n.value)()
+    for a in info:
+        a.iSize = ctypes.sizeof(AdapterInfo)
+    if dll.ADL2_Adapter_AdapterInfo_Get(ctx, info, ctypes.sizeof(info)):
+        return None
+    for a in info:  # ADL zwraca każdą kartę kilka razy (po wyjściu obrazu)
+        act = ctypes.c_int()
+        if a.iVendorID == 0x1002 and not dll.ADL2_Adapter_Active_Get(ctx, a.iAdapterIndex, ctypes.byref(act)) and act.value:
+            ADL["r"] = dll, ctx, a.iAdapterIndex
+            break
+    return ADL["r"]
+
+
+def adl_sensors():
+    """(MHz, None, °C) karty AMD na Windowsie przez ADL: Overdrive8 (RX 5000+ i nowe APU), potem OverdriveN,
+    Overdrive6 i Overdrive5 dla starszych. None tam, gdzie się nie da."""
+    a = adl_open()
+    if not a:
+        return None, None, None
+    dll, ctx, i = a
+    log = (ctypes.c_int * 513)(ctypes.sizeof(ctypes.c_int) * 513)  # ADLPMLogDataOutput: size + 256 x (supported, value)
+    try:
+        if not dll.ADL2_New_QueryPMLogData_Get(ctx, i, log):
+            sensor = lambda k: log[1 + 2 * k + 1] if log[1 + 2 * k] else None  # GFXCLK = 1, TEMPERATURE_EDGE = 8
+            return sensor(1), None, sensor(8)
+    except AttributeError:  # starszy sterownik bez Overdrive8
+        pass
+    t, tmp = ctypes.c_int(), (ctypes.c_int * 2)(8, 0)  # ADLTemperature: iSize, iTemperature
+    for call in (lambda: (dll.ADL2_OverdriveN_Temperature_Get(ctx, i, 1, ctypes.byref(t)), t.value),
+                 lambda: (dll.ADL2_Overdrive6_Temperature_Get(ctx, i, ctypes.byref(t)), t.value),
+                 lambda: (dll.ADL2_Overdrive5_Temperature_Get(ctx, i, 0, tmp), tmp[1])):
+        try:
+            rc, v = call()
+        except AttributeError:  # funkcji brak w tej wersji sterownika
+            continue
+        if rc == 0 and v > 0:  # ADL_OK = 0
+            return None, None, v // 1000 if v > 1000 else v  # tysięczne części stopnia
+    return None, None, None
+
+
 def gpu_sensors():
     """(bieżące MHz, maksymalne MHz, temperatura °C); None tam, gdzie nie da się odczytać."""
     for card in ([] if WIN else sorted(glob.glob("/sys/class/drm/card[0-9]"))):
@@ -1011,8 +1083,10 @@ def _gpu_render(sec, heavy=False, grid=7):
     live = fps = op = None
     # czujniki w osobnym wątku: nvidia-smi na Windowsie trwa setki ms i szarpało animacją co sekundę.
     # Na Windowsie tylko nvidia-smi, więc gdy rysuje inna karta (hybryda z Intelem), jej dane byłyby mylące.
-    # Intel/AMD na Windowsie: tylko temperatura ze stref termicznych ACPI, bez taktowania.
-    read = gpu_sensors if not WIN or "nvidia" in info["renderer"].lower() else lambda: (None, None, zone_temp())
+    # Windows: NVIDIA przez nvidia-smi, AMD przez ADL, reszta (Intel) tylko temperatura ze stref termicznych ACPI
+    ren = info["renderer"].lower()
+    read = gpu_sensors if not WIN or "nvidia" in ren else (lambda: (lambda c, m, t: (c, m, t if t is not None else zone_temp()))(*adl_sensors())) \
+        if "amd" in ren or "radeon" in ren else lambda: (None, None, zone_temp())
     sens, stop = {"v": read()}, threading.Event()
 
     def poll():
