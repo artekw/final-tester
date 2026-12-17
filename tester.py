@@ -119,40 +119,37 @@ def burn(args):
     return rounds, errors
 
 
-def test_cpu(sec=20):
-    n = os.cpu_count()
-    with mp.Pool(n) as pool:
-        res = pool.map_async(burn, [(sec, chain())] * n)
-        load = psutil.cpu_percent(interval=sec / 2)
-        res = res.get()
-    errors = sum(e for _, e in res)
-    freq = psutil.cpu_freq()
-    det = (f"{psutil.cpu_count(False)} rdzeni / {n} wątków, {freq.max if freq else '?'} MHz. "
-           f"Obciążenie {sec}s: {load:.0f}%, wynik {sum(r for r, _ in res)} pkt, błędów obliczeń: {errors}")
-    return errors == 0, det
+def temp_txt(t):
+    return f"temperatura maks. {t:.0f} °C" if t is not None else "temperatura nieznana"
+
+
+def clk_txt(lo, hi, mx=None):
+    return f"taktowanie {lo:.0f}–{hi:.0f}" + (f" / {mx:.0f}" if mx else "") + " MHz" if lo is not None else "taktowanie nieznane"
+
+
+def errs_txt(errs):
+    return f"błędy: {', '.join(errs) if errs else 'brak'}"
 
 
 CPU_STRESS_SEC = 300
 CPU_MAX_TEMP = 100  # °C: Intel i AMD dławią taktowanie przy ~95-100 °C, więc to znak złego chłodzenia
 
 
-def cpu_stress_verdict(n, res, usage, temps, freqs, fmax, sec):
+def cpu_stress_verdict(n, res, usage, temps, freqs, fmax, label):
     """(ok, szczegóły). usage: [[% na rdzeń] co sekundę], temps/freqs: próbki co sekundę (bez None)."""
     errors = sum(e for _, e in res)
     per_core = [sum(c) / len(c) for c in zip(*usage)] if usage else []
     avg = sum(per_core) / len(per_core) if per_core else 0
-    errs = [e for bad, e in ((errors, f"błędów obliczeń: {errors}"),
+    errs = [e for bad, e in ((errors, f"błędne wyniki obliczeń: {errors}"),
                              (temps and max(temps) >= CPU_MAX_TEMP, f"przegrzanie (≥ {CPU_MAX_TEMP} °C)"),
                              (per_core and min(per_core) < 50, "rdzeń nie przyjmuje obciążenia")) if bad]
-    det = f"Stress Test {sec // 60} min, {n} wątków: obciążenie śr. {avg:.0f}%"
-    det += f" (najsłabszy rdzeń {min(per_core):.0f}%)" if per_core else ""
-    det += f", wynik {sum(r for r, _ in res)} pkt"
-    det += f", temp. maks. {max(temps):.0f} °C" if temps else ", temperatura nieznana"
-    det += f", taktowanie {min(freqs):.0f}–{max(freqs):.0f}" + (f" / {fmax:.0f}" if fmax else "") + " MHz" if freqs else ""
-    return not errs, det + (f". Błędy: {', '.join(errs)}" if errs else "")
+    load = f"obciążenie {avg:.0f}%" + (f" (najsłabszy rdzeń {min(per_core):.0f}%)" if per_core else "")
+    return not errs, ", ".join((f"{label}: {n} wątków", load, f"wynik {sum(r for r, _ in res)} pkt",
+                               temp_txt(max(temps) if temps else None),
+                               clk_txt(min(freqs, default=None), max(freqs, default=None), fmax), errs_txt(errs)))
 
 
-def test_cpu_stress(sec=CPU_STRESS_SEC, tick=lambda msg: None):
+def test_cpu(sec=20, tick=lambda msg: None, label="Szybki (20 s)"):
     """Port intel_cpu_stress_test.py / amd_cpu_stress_test.py z shermanlo77/gpu-cpu-stress-tests (oba robią
     to samo): proces na każdy rdzeń z przypięciem, pomiar obciążenia na rdzeń. Do tego jak w szybkim teście
     sprawdzanie wyników obliczeń, temperatura i taktowanie pod obciążeniem."""
@@ -175,7 +172,7 @@ def test_cpu_stress(sec=CPU_STRESS_SEC, tick=lambda msg: None):
                  (f", {f.current:.0f} MHz" if f else "") + f", pozostało {max(0, end - time.time()):.0f} s")
         res = res.get()
     f = psutil.cpu_freq()
-    return cpu_stress_verdict(n, res, usage, temps, freqs, f.max if f else None, sec)
+    return cpu_stress_verdict(n, res, usage, temps, freqs, f.max if f else None, label)
 
 
 # ---------------------------------------------------------------- Wi-Fi
@@ -596,7 +593,7 @@ def test_touchpad(root):
 
 # ---------------------------------------------------------------- Dysk
 MAX_DISK_WEAR = 80  # % zużycia SSD (Wear), od tej wartości = BŁĄD
-DISK_PS = ("ConvertTo-Json -InputObject @(Get-PhysicalDisk | % { $r = $_ | Get-StorageReliabilityCounter "
+DISK_PS = ("ConvertTo-Json -InputObject @(Get-PhysicalDisk | ? { [string]$_.BusType -ne 'USB' } | % { $r = $_ | Get-StorageReliabilityCounter "
            "-EA SilentlyContinue; [pscustomobject]@{Nazwa=$_.FriendlyName; Typ=[string]$_.MediaType; "
            "GB=[math]::Round($_.Size/1GB); Stan=[string]$_.HealthStatus; Wear=$r.Wear; Godziny=$r.PowerOnHours; "
            "Bledy=$r.ReadErrorsUncorrected} })")
@@ -942,7 +939,8 @@ def _gpu_render(sec, heavy=False, grid=7):
     pygame.display.init()
     pygame.font.init()
     pygame.display.set_caption("Test GPU")
-    pygame.display.set_mode((0, 0), pygame.OPENGL | pygame.DOUBLEBUF | pygame.FULLSCREEN)
+    d = pygame.display.Info()  # okno 80% pulpitu zamiast pełnego ekranu
+    pygame.display.set_mode((d.current_w * 4 // 5, d.current_h * 4 // 5), pygame.OPENGL | pygame.DOUBLEBUF)
     w, h = pygame.display.get_surface().get_size()
     # GL 1.1 przez ctypes zamiast PyOpenGL (bez zależności i kłopotów z PyInstallerem)
     g = ctypes.WinDLL("opengl32") if WIN else ctypes.CDLL(ctypes.util.find_library("GL") or "libGL.so.1")
@@ -1051,7 +1049,7 @@ def _gpu_render(sec, heavy=False, grid=7):
                     g.glPopMatrix()
         clock = f"GPU: {cur} / {mx or '?'} MHz" if cur is not None else "GPU: taktowanie nieznane"
         clock += f"   {temp} °C" if temp is not None else ""
-        clock += f"   pozostało {max(0, sec - t):.0f} s" if heavy and fps is None else ""
+        clock += f"   pozostało {max(0, sec - t):.0f} s" if fps is None else ""
         text(f"FPS: {live:.0f}   {clock}" if live is not None else clock, True)
         if fps is not None:
             text(f"Średnio {fps:.0f} FPS. Obraz bez pasków i migających pikseli?  T = tak,  N = nie", False)
@@ -1066,25 +1064,25 @@ def _gpu_render(sec, heavy=False, grid=7):
 
 def gpu_verdict(cards, r, min_fps=GPU_MIN_FPS):
     """(ok, szczegóły) z listy kart i wyniku gpu_render. W teście obciążeniowym FPS nie jest kryterium."""
-    min_fps = 0 if r.get("obciazenie") else min_fps
+    heavy = r.get("obciazenie")
+    min_fps = 0 if heavy else min_fps
+    label = f"Obciążeniowy OpenGL ({GPU_STRESS_SEC // 60} min)" if heavy else "Szybki (15 s)"
     desc = "; ".join(f"{c['nazwa']} ({c['sterownik'] or 'brak sterownika'}"
                      f"{f', {c['vram']} MB' if c['vram'] else ''})" for c in cards) or "nie wykryto karty"
     if "blad" in r:
-        return False, f"{desc}. Błąd OpenGL: {r['blad']}"
+        return False, f"{label}: urządzenie {desc}, {errs_txt([f'błąd OpenGL: {r['blad']}'])}"
     errs = [e for bad, e in ((not cards, "brak karty"),
                              (any(not c["sterownik"] for c in cards), "brak sterownika"),
                              (any(s in r["renderer"].lower() for s in SOFT_GL), "renderowanie programowe"),
                              (r["fps"] is None or r["fps"] < min_fps, f"FPS poniżej {min_fps}"),
                              ((r.get("temp") or 0) >= GPU_MAX_TEMP, f"przegrzanie (≥ {GPU_MAX_TEMP} °C)"),
-                             (r["operator"] == "artefakty", "artefakty"),
-                             (r["operator"] == "przerwano", "przerwano"),
                              (r["operator"] == "przegrzanie", "przerwano z powodu temperatury")) if bad]
-    clk = f", taktowanie {r['mhz'][0]}–{r['mhz'][1]} / {r['mhz'][2] or '?'} MHz" if r.get("mhz") else ""
-    clk += f", temp. maks. {r['temp']} °C" if r.get("temp") is not None else ""
-    fps = f"{r['fps']:.0f}" if r["fps"] is not None else "-"
-    mode = "Test obciążeniowy. " if r.get("obciazenie") else ""
-    return not errs, (f"{mode}{desc}. OpenGL: {r['renderer']}, średnio {fps} FPS{clk}. Ocena operatora: "
-                      f"{'OK' if r['operator'] == 'ok' else r['operator']}" + (f". Błędy: {', '.join(errs)}" if errs else ""))
+    m = r.get("mhz") or (None, None, None)
+    op = {"ok": "OK", "artefakty": "artefakty", "przerwano": "przerwano"}.get(r["operator"], "brak")
+    errs += [] if op in ("OK", "brak") else [op]
+    return not errs, ", ".join((f"{label}: urządzenie {r['renderer']}",
+                               f"średnio {r['fps']:.0f} FPS" if r["fps"] is not None else "średnio - FPS",
+                               temp_txt(r.get("temp")), clk_txt(*m), f"ocena operatora: {op}", errs_txt(errs)))
 
 
 def in_process(target, args, tick=lambda msg: None):
@@ -1283,9 +1281,10 @@ def _cuda_burn(q, sec, n=1 << 20, block=256):
 
 
 def cuda_verdict(r):
-    """(ok, szczegóły) z wyniku cuda_burn."""
+    """(ok, szczegóły) z wyniku cuda_burn, w tym samym układzie co gpu_verdict (FPS i ocena nie dotyczą)."""
+    label = f"Obliczeniowy CUDA ({GPU_STRESS_SEC // 60} min)"
     if "blad" in r:
-        return False, f"Test CUDA: {r['blad']}"
+        return False, f"{label}: {errs_txt([r['blad']])}"
     parts, ok = [], True
     for c in r["karty"]:
         errs = [e for bad, e in ((c.get("blad"), f"błąd CUDA: {c.get('blad')}"),
@@ -1294,14 +1293,10 @@ def cuda_verdict(r):
                                  (c.get("przegrzanie") or (c.get("temp") or 0) >= GPU_MAX_TEMP, f"przegrzanie (≥ {GPU_MAX_TEMP} °C)"),
                                  (c.get("dlawienie"), "sprzętowe dławienie taktowania (HW slowdown)")) if bad]
         ok &= not errs
-        m = c.get("mhz")
-        d = f"{c.get('nazwa', 'GPU %d' % c['nr'])}: {c['iter']} przebiegów"
-        d += f", taktowanie {m[0]:.0f}–{m[1]:.0f} / {m[2] or 0:.0f} MHz" if m else ""
-        d += f", temp. maks. {c['temp']:.0f} °C" if c.get("temp") is not None else ""
-        d += f", obciążenie śr. {c['util']:.0f}%" if c.get("util") is not None else ""
-        d += f", moc maks. {c['moc']:.0f} W" if c.get("moc") is not None else ""
-        parts.append(d + (f". Błędy: {', '.join(errs)}" if errs else ""))
-    return ok, f"Test obliczeniowy CUDA ({r['sec']} s). " + "; ".join(parts)
+        parts.append(", ".join((f"urządzenie {c.get('nazwa', 'GPU %d' % c['nr'])}", "FPS nie dotyczy",
+                                temp_txt(c.get("temp")), clk_txt(*(c.get("mhz") or (None, None, None))),
+                                "ocena operatora: nie dotyczy", errs_txt(errs))))
+    return ok, f"{label}: " + "; ".join(parts)
 
 
 def test_cuda(sec=GPU_STRESS_SEC, tick=lambda msg: None):
@@ -1494,9 +1489,11 @@ class App:
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera(self.root)
-            elif iid == "cpu" and self.choose("Test CPU", "Rodzaj testu CPU", (("Szybki (20 s)", "quick"),
-                    (f"Stress Test ({CPU_STRESS_SEC // 60} min)", "stress")), cancel="quick") == "stress":
-                r = test_cpu_stress(tick=lambda msg: (self.hint.set(f"CPU: {msg}") if msg else None, self.root.update()))
+            elif iid == "cpu":
+                stress = self.choose("Test CPU", "Rodzaj testu CPU", (("Szybki (20 s)", "quick"),
+                                     (f"Stress Test ({CPU_STRESS_SEC // 60} min)", "stress")), cancel="quick") == "stress"
+                tick = lambda msg: (self.hint.set(f"CPU: {msg}") if msg else None, self.root.update())
+                r = test_cpu(CPU_STRESS_SEC, tick, f"Stress Test ({CPU_STRESS_SEC // 60} min)") if stress else test_cpu(tick=tick)
             elif iid == "gpu":
                 m = GPU_STRESS_SEC // 60
                 mode = self.choose("Test GPU", "Rodzaj testu GPU", ((f"Obciążeniowy OpenGL ({m} min)", "heavy"),
@@ -1505,7 +1502,7 @@ class App:
                     r = test_cuda(tick=lambda msg: (self.hint.set(f"CUDA: {msg}") if msg else None, self.root.update()))
                 else:
                     r = self.bg(lambda: test_gpu(GPU_STRESS_SEC, True) if mode == "heavy" else test_gpu())
-            else: r = self.bg({"ram": test_ram, "cpu": test_cpu, "wifi": test_wifi,
+            else: r = self.bg({"ram": test_ram, "wifi": test_wifi,
                                  "bat": test_battery, "disk": test_disk}[iid])
         except Exception as e:
             r = (False, f"Wyjątek: {e}")
