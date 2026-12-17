@@ -874,6 +874,16 @@ def package_temp():
     return None
 
 
+def zone_temp():
+    """Windows: najwyższa temperatura stref termicznych ACPI w °C (licznik wydajności, bez admina; nazwa klasy
+    WMI nie jest tłumaczona, w przeciwieństwie do ścieżek Get-Counter). Płyta/układ, nie sam GPU, jak
+    package_temp na Linuksie. None, gdy laptop nie udostępnia stref."""
+    k = [int(v) for v in ps("gcim Win32_PerfFormattedData_Counters_ThermalZoneInformation | "
+                            "% Temperature").split() if v.isdigit()]
+    k = [t - 273 for t in k if 273 < t < 400]  # kelwiny; 0 albo bzdury z niektórych BIOS-ów pomijamy
+    return max(k) if k else None
+
+
 def gpu_sensors():
     """(bieżące MHz, maksymalne MHz, temperatura °C); None tam, gdzie nie da się odczytać."""
     for card in ([] if WIN else sorted(glob.glob("/sys/class/drm/card[0-9]"))):
@@ -1001,15 +1011,15 @@ def _gpu_render(sec, heavy=False, grid=7):
     live = fps = op = None
     # czujniki w osobnym wątku: nvidia-smi na Windowsie trwa setki ms i szarpało animacją co sekundę.
     # Na Windowsie tylko nvidia-smi, więc gdy rysuje inna karta (hybryda z Intelem), jej dane byłyby mylące.
-    own = not WIN or "nvidia" in info["renderer"].lower()
-    sens, stop = {"v": gpu_sensors() if own else (None, None, None)}, threading.Event()
+    # Intel/AMD na Windowsie: tylko temperatura ze stref termicznych ACPI, bez taktowania.
+    read = gpu_sensors if not WIN or "nvidia" in info["renderer"].lower() else lambda: (None, None, zone_temp())
+    sens, stop = {"v": read()}, threading.Event()
 
     def poll():
         while not stop.wait(1):
-            sens["v"] = gpu_sensors()
+            sens["v"] = read()
 
-    if own:
-        threading.Thread(target=poll, daemon=True).start()
+    threading.Thread(target=poll, daemon=True).start()
     cur, mx, temp = sens["v"]
     freqs = [cur] if cur is not None else []
     temps = [temp] if temp is not None else []
