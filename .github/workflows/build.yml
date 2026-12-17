@@ -52,4 +52,7 @@ jobs:
       - if: github.ref == 'refs/heads/main'
         run: gh release create "build-${{ github.run_number }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --prerelease --latest=false --generate-notes
       - if: github.ref == 'refs/heads/testing'
-        run: gh release create "testing-${{ github.run_number }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Testing ${{ github.run_number }}" --prerelease --latest=false --notes "Wersja testowa z gałęzi testing."
+        run: |
+          mv FinalTester/FinalTester.exe FinalTester/FinalTester-testing.exe
+          mv FinalTester-linux/FinalTester-linux FinalTester-linux/FinalTester-linux-testing
+          gh release create "testing-${{ github.run_number }}" FinalTester/FinalTester-testing.exe FinalTester-linux/FinalTester-linux-testing -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Testing ${{ github.run_number }}" --prerelease --latest=false --notes "Wersja testowa z gałęzi testing."
