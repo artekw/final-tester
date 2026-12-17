@@ -1190,9 +1190,37 @@ def in_process(target, args, tick=lambda msg: None):
     return r
 
 
+def gpu_preference(on):
+    """Windows, laptopy z dwiema kartami: proces testu (FinalTester.exe przy spawn) dostaje w ustawieniach grafiki
+    Windows „wysoką wydajność”, czyli kartę NVIDIA/AMD zamiast Intela. Bez admina (HKCU). Wpis usuwamy po teście,
+    o ile to my go dodaliśmy, żeby nie zostawiać zmian na laptopie klienta."""
+    import winreg
+    key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\DirectX\UserGpuPreferences")
+    with key:
+        if on:
+            try:
+                winreg.QueryValueEx(key, sys.executable)
+                return False  # użytkownik ma już własne ustawienie, nie ruszamy
+            except OSError:
+                winreg.SetValueEx(key, sys.executable, 0, winreg.REG_SZ, "GpuPreference=2;")
+                return True
+        winreg.DeleteValue(key, sys.executable)
+
+
 def test_gpu(sec=15, heavy=False):
     cards = gpu_cards()
-    return gpu_verdict(cards, in_process(gpu_render, (sec, heavy)))
+    try:
+        added = WIN and len(cards) > 1 and gpu_preference(True)
+    except OSError:  # brak dostępu do rejestru: test idzie na karcie domyślnej
+        added = False
+    try:
+        return gpu_verdict(cards, in_process(gpu_render, (sec, heavy)))
+    finally:
+        if added:
+            try:
+                gpu_preference(False)
+            except OSError:
+                pass
 
 
 # Test obliczeniowy CUDA: port trybu frequency-max z github.com/shermanlo77/gpu-cpu-stress-tests
