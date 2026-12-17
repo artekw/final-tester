@@ -28,11 +28,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y libportaudio2  # sounddevice na Linuksie nie ma własnej PortAudio
       - run: pip install -r requirements.txt pyinstaller
       - run: python test_logic.py
       - run: echo "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}" > version.txt
         shell: bash  # PowerShell zapisałby UTF-16
-      - run: pyinstaller --onefile --windowed --add-data "audioLR.wav:." --add-data "version.txt:." --add-data "icons:icons" --add-data "fonts:fonts" --runtime-hook rth_libstdcxx.py --name FinalTester tester.py
+      - run: pyinstaller --onefile --windowed --add-binary "/usr/lib/x86_64-linux-gnu/libportaudio.so.2:." --add-data "audioLR.wav:." --add-data "version.txt:." --add-data "icons:icons" --add-data "fonts:fonts" --runtime-hook rth_libstdcxx.py --name FinalTester tester.py
       - uses: actions/upload-artifact@v4
         with:
           name: FinalTester-linux
