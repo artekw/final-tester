@@ -108,7 +108,9 @@ def chain():
 
 
 def burn(args):
-    sec, expect = args
+    sec, expect, *core = args
+    if core:  # Stress Test: jeden proces na rdzeń logiczny, przypięty jak w intel/amd_cpu_stress_test.py
+        psutil.Process().cpu_affinity(core)
     rounds = errors = 0
     end = time.time() + sec
     while time.time() < end:
@@ -128,6 +130,52 @@ def test_cpu(sec=20):
     det = (f"{psutil.cpu_count(False)} rdzeni / {n} wątków, {freq.max if freq else '?'} MHz. "
            f"Obciążenie {sec}s: {load:.0f}%, wynik {sum(r for r, _ in res)} pkt, błędów obliczeń: {errors}")
     return errors == 0, det
+
+
+CPU_STRESS_SEC = 300
+CPU_MAX_TEMP = 100  # °C: Intel i AMD dławią taktowanie przy ~95-100 °C, więc to znak złego chłodzenia
+
+
+def cpu_stress_verdict(n, res, usage, temps, freqs, fmax, sec):
+    """(ok, szczegóły). usage: [[% na rdzeń] co sekundę], temps/freqs: próbki co sekundę (bez None)."""
+    errors = sum(e for _, e in res)
+    per_core = [sum(c) / len(c) for c in zip(*usage)] if usage else []
+    avg = sum(per_core) / len(per_core) if per_core else 0
+    errs = [e for bad, e in ((errors, f"błędów obliczeń: {errors}"),
+                             (temps and max(temps) >= CPU_MAX_TEMP, f"przegrzanie (≥ {CPU_MAX_TEMP} °C)"),
+                             (per_core and min(per_core) < 50, "rdzeń nie przyjmuje obciążenia")) if bad]
+    det = f"Stress Test {sec // 60} min, {n} wątków: obciążenie śr. {avg:.0f}%"
+    det += f" (najsłabszy rdzeń {min(per_core):.0f}%)" if per_core else ""
+    det += f", wynik {sum(r for r, _ in res)} pkt"
+    det += f", temp. maks. {max(temps):.0f} °C" if temps else ", temperatura nieznana"
+    det += f", taktowanie {min(freqs):.0f}–{max(freqs):.0f}" + (f" / {fmax:.0f}" if fmax else "") + " MHz" if freqs else ""
+    return not errs, det + (f". Błędy: {', '.join(errs)}" if errs else "")
+
+
+def test_cpu_stress(sec=CPU_STRESS_SEC, tick=lambda msg: None):
+    """Port intel_cpu_stress_test.py / amd_cpu_stress_test.py z shermanlo77/gpu-cpu-stress-tests (oba robią
+    to samo): proces na każdy rdzeń z przypięciem, pomiar obciążenia na rdzeń. Do tego jak w szybkim teście
+    sprawdzanie wyników obliczeń, temperatura i taktowanie pod obciążeniem."""
+    n = os.cpu_count()
+    usage, temps, freqs = [], [], []
+    psutil.cpu_percent(percpu=True)
+    with mp.Pool(n) as pool:
+        res = pool.map_async(burn, [(sec, chain(), i) for i in range(n)])
+        end = time.time() + sec
+        while not res.ready():
+            for _ in range(10):
+                tick(None)
+                time.sleep(0.1)
+            pc, t, f = psutil.cpu_percent(percpu=True), package_temp(), psutil.cpu_freq()
+            if time.time() < end - 1:  # ostatnia sekunda: procesy już kończą
+                usage.append(pc)
+                temps += [t] if t is not None else []
+                freqs += [f.current] if f else []
+            tick(f"obciążenie {sum(pc) / len(pc):.0f}%" + (f", {t} °C" if t is not None else "") +
+                 (f", {f.current:.0f} MHz" if f else "") + f", pozostało {max(0, end - time.time()):.0f} s")
+        res = res.get()
+    f = psutil.cpu_freq()
+    return cpu_stress_verdict(n, res, usage, temps, freqs, f.max if f else None, sec)
 
 
 # ---------------------------------------------------------------- Wi-Fi
@@ -1446,6 +1494,9 @@ class App:
             elif iid == "scr": r = test_screen(self.root)
             elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera(self.root)
+            elif iid == "cpu" and self.choose("Test CPU", "Rodzaj testu CPU", (("Szybki (20 s)", "quick"),
+                    (f"Stress Test ({CPU_STRESS_SEC // 60} min)", "stress")), cancel="quick") == "stress":
+                r = test_cpu_stress(tick=lambda msg: (self.hint.set(f"CPU: {msg}") if msg else None, self.root.update()))
             elif iid == "gpu":
                 m = GPU_STRESS_SEC // 60
                 mode = self.choose("Test GPU", "Rodzaj testu GPU", ((f"Obciążeniowy OpenGL ({m} min)", "heavy"),
@@ -1467,14 +1518,14 @@ class App:
         return self.choose("Następny test", f"Następny test: {NAMES[iid]}",
                            (("Start", "run"), ("Pomiń", "skip"), ("Przerwij", "stop")))
 
-    def choose(self, title, msg, options):
-        """Okno z przyciskami (napis, wartość); zwraca wartość, zamknięcie okna = ostatnia. Enter/Spacja =
+    def choose(self, title, msg, options, cancel=None):
+        """Okno z przyciskami (napis, wartość); zwraca wartość, zamknięcie okna = cancel albo ostatnia. Enter/Spacja =
         pierwszy przycisk, ale dopiero przy puszczeniu klawisza, żeby puszczenie nie trafiło do testu klawiatury."""
         win = tk.Toplevel(self.root, padx=30, pady=20)
         win.title(title)
         modal(win)
         tk.Label(win, text=msg, font=("Segoe UI", 14)).pack()
-        res = {"r": options[-1][1]}
+        res = {"r": cancel or options[-1][1]}
         b = tk.Frame(win)
         b.pack(pady=(10, 0))
         start = None
