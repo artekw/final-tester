@@ -971,12 +971,9 @@ def gpu_sensors():
         sclk = sysfs(card + "/device/pp_dpm_sclk").splitlines()  # AMD: aktywny poziom z '*', ostatni = maksimum
         if sclk:
             return mhz(next((l for l in sclk if "*" in l), "")), mhz(sclk[-1]), hwmon_temp(card)
-    try:  # NVIDIA (Windows i sterownik własnościowy na Linuksie)
-        cur, mx, temp = run("nvidia-smi", "--query-gpu=clocks.gr,clocks.max.gr,temperature.gpu",
-                            "--format=csv,noheader,nounits").splitlines()[0].split(",")
-        return int(cur), int(mx), int(temp)
-    except (IndexError, ValueError):
-        return None, None, None
+    rows = nv_query()  # NVIDIA (Windows i sterownik własnościowy na Linuksie)
+    num = lambda v: int(v) if isinstance(v, float) else None
+    return tuple(num(rows[0][k]) for k in NV_FIELDS[:3]) if rows else (None, None, None)
 
 
 GL_FLOATS = {"glRotatef": 4, "glTranslatef": 3, "glScalef": 3, "glColor3f": 3, "glNormal3f": 3, "glVertex3f": 3,
@@ -1264,8 +1261,49 @@ def nv_smi(out):
     return [dict(zip(NV_FIELDS, map(num, line.split(",")))) for line in out.splitlines() if line.count(",") >= 4]
 
 
+NVML = {}
+
+
+def nvml_query():
+    """Te same wiersze co nv_smi, ale z biblioteki NVML sterownika (nvml.dll / libnvidia-ml.so.1), bez szukania
+    nvidia-smi.exe. Numeracja kart jak CUDA z CUDA_DEVICE_ORDER=PCI_BUS_ID. [] gdy NVML niedostępny."""
+    if "lib" not in NVML:
+        NVML["lib"] = None
+        for name in (["nvml", os.path.expandvars(r"%ProgramFiles%\NVIDIA Corporation\NVSMI\nvml.dll")] if WIN
+                     else ["libnvidia-ml.so.1"]):
+            try:
+                lib = ctypes.CDLL(name)
+                if not lib.nvmlInit_v2():
+                    NVML["lib"] = lib
+                    break
+            except (OSError, AttributeError):
+                pass
+    lib, n, rows = NVML["lib"], ctypes.c_uint(), []
+    reasons = lib and (getattr(lib, "nvmlDeviceGetCurrentClocksEventReasons", None) or
+                       getattr(lib, "nvmlDeviceGetCurrentClocksThrottleReasons", None))
+    if not lib or lib.nvmlDeviceGetCount_v2(ctypes.byref(n)):
+        return rows
+    for i in range(n.value):
+        h, u, util, why = ctypes.c_void_p(), ctypes.c_uint(), (ctypes.c_uint * 2)(), ctypes.c_ulonglong()
+        if lib.nvmlDeviceGetHandleByIndex_v2(i, ctypes.byref(h)):
+            continue
+        val = lambda rc, scale=1: u.value / scale if rc == 0 else None
+        rows.append({"clocks.gr": val(lib.nvmlDeviceGetClockInfo(h, 0, ctypes.byref(u))),  # 0 = GRAPHICS
+                     "clocks.max.gr": val(lib.nvmlDeviceGetMaxClockInfo(h, 0, ctypes.byref(u))),
+                     "temperature.gpu": val(lib.nvmlDeviceGetTemperature(h, 0, ctypes.byref(u))),  # 0 = GPU
+                     "utilization.gpu": float(util[0]) if lib.nvmlDeviceGetUtilizationRates(h, util) == 0 else None,
+                     "power.draw": val(lib.nvmlDeviceGetPowerUsage(h, ctypes.byref(u)), 1000),  # mW
+                     "hw_slowdown": ("Active" if why.value & 0x8 else "Not Active")  # ClocksThrottleReasonHwSlowdown
+                     if reasons and reasons(h, ctypes.byref(why)) == 0 else None})
+    return rows
+
+
 def nv_query():
-    """nv_smi dla wszystkich kart; przy pierwszym wywołaniu szuka nazwy pola dławienia, którą zna sterownik."""
+    """Czujniki kart NVIDIA: NVML, a gdy go brak, nvidia-smi (przy pierwszym wywołaniu szuka nazwy pola dławienia,
+    którą zna sterownik)."""
+    rows = nvml_query()
+    if rows:
+        return rows
     while True:
         last = NV_SLOWDOWN[0]
         rows = nv_smi(run("nvidia-smi", "--query-gpu=" + ",".join(NV_FIELDS[:5] + ((last,) if last else ())),
