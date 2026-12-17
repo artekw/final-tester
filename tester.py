@@ -1639,6 +1639,14 @@ class App:
         return out.get("r", (False, "Błąd wykonania testu"))
 
     def run_one(self, iid):
+        m = GPU_STRESS_SEC // 60
+        mode = self.choose("Test CPU", "Rodzaj testu CPU", (("Szybki (20 s)", "quick"),
+                           (f"Stress Test ({CPU_STRESS_SEC // 60} min)", "stress")), cancel="x") if iid == "cpu" else \
+            self.choose("Test GPU", "Rodzaj testu GPU", ((f"Obciążeniowy OpenGL ({m} min)", "heavy"),
+                        (f"Obliczeniowy CUDA, NVIDIA ({m} min)", "cuda"), ("Szybki (15 s)", "quick")), cancel="x") \
+            if iid == "gpu" else None
+        if mode == "x":  # okno wyboru zamknięte krzyżykiem = bez testu
+            return
         self.paint(iid, "…", "#def", "w toku")
         self.root.update()
         try:
@@ -1652,14 +1660,10 @@ class App:
             elif iid == "lan": r = test_lan(self.root)
             elif iid == "cam": r = test_camera(self.root)
             elif iid == "cpu":
-                stress = self.choose("Test CPU", "Rodzaj testu CPU", (("Szybki (20 s)", "quick"),
-                                     (f"Stress Test ({CPU_STRESS_SEC // 60} min)", "stress")), cancel="quick") == "stress"
+                stress = mode == "stress"
                 tick = lambda msg: (self.hint.set(f"CPU: {msg}") if msg else None, self.root.update())
                 r = test_cpu(CPU_STRESS_SEC, tick, f"Stress Test ({CPU_STRESS_SEC // 60} min)") if stress else test_cpu(tick=tick)
             elif iid == "gpu":
-                m = GPU_STRESS_SEC // 60
-                mode = self.choose("Test GPU", "Rodzaj testu GPU", ((f"Obciążeniowy OpenGL ({m} min)", "heavy"),
-                                   (f"Obliczeniowy CUDA, NVIDIA ({m} min)", "cuda"), ("Szybki (15 s)", "quick")))
                 if mode == "cuda":
                     r = test_cuda(tick=lambda msg: (self.hint.set(f"CUDA: {msg}") if msg else None, self.root.update()))
                 else:
