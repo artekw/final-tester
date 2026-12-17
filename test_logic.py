@@ -70,7 +70,8 @@ assert not tester.gpu_verdict([], gr)[0] and not tester.gpu_verdict(card, {"blad
 ok, det = tester.cpu_stress_verdict(4, [(10, 0)] * 4, [[99, 98, 97, 100]] * 3, [70, 85], [3000, 4200], 4500, "Stress Test")
 assert ok and det.startswith("Stress Test: 4 wątków") and "85 °C" in det and "3000–4200 / 4500 MHz" in det \
     and det.endswith("błędy: brak"), det
-assert "temperatura nieznana" in tester.cpu_stress_verdict(4, [(1, 0)] * 4, [[99] * 4], [], [], None, "Szybki")[1]
+det = tester.cpu_stress_verdict(4, [(1, 0)] * 4, [[99] * 4], [], [], None, "Szybki")[1]
+assert "temperatura nieznana" in det and "taktowanie" not in det, det
 assert not tester.cpu_stress_verdict(4, [(10, 1)] * 4, [[99] * 4], [70], [], None, "x")[0]
 assert not tester.cpu_stress_verdict(4, [(10, 0)] * 4, [[99] * 4], [100], [], None, "x")[0]
 assert not tester.cpu_stress_verdict(4, [(10, 0)] * 4, [[99, 99, 99, 10]], [], [], None, "x")[0]
@@ -89,6 +90,7 @@ assert tester.adl_sensors() == (None, None, 71), tester.adl_sensors()
 tester.ADL["r"] = None
 assert tester.adl_sensors() == (None, None, None)
 rows = tester.nv_smi("1650, 1750, 71, 98, 45.20, Not Active\n300, 1750, 40, 0, [N/A], Active\n")
+assert tester.nv_smi("1650, 1750, 71, 98, 45.20\n")[0]["temperature.gpu"] == 71  # sterownik bez pola dławienia
 assert rows[0]["clocks.gr"] == 1650 and rows[1]["power.draw"] is None and rows[1][tester.NV_FIELDS[-1]] == "Active", rows
 cu = {"nr": 0, "nazwa": "RTX 3050", "iter": 900, "bledy": 0, "mhz": (1500.0, 1650.0, 1750.0), "temp": 80.0,
       "util": 98.0, "moc": 45.0, "dlawienie": False}

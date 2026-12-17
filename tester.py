@@ -124,7 +124,7 @@ def temp_txt(t):
 
 
 def clk_txt(lo, hi, mx=None):
-    return f"taktowanie {lo:.0f}–{hi:.0f}" + (f" / {mx:.0f}" if mx else "") + " MHz" if lo is not None else "taktowanie nieznane"
+    return f"taktowanie {lo:.0f}–{hi:.0f}" + (f" / {mx:.0f}" if mx else "") + " MHz" if lo is not None else None
 
 
 def errs_txt(errs):
@@ -144,9 +144,9 @@ def cpu_stress_verdict(n, res, usage, temps, freqs, fmax, label):
                              (temps and max(temps) >= CPU_MAX_TEMP, f"przegrzanie (≥ {CPU_MAX_TEMP} °C)"),
                              (per_core and min(per_core) < 50, "rdzeń nie przyjmuje obciążenia")) if bad]
     load = f"obciążenie {avg:.0f}%" + (f" (najsłabszy rdzeń {min(per_core):.0f}%)" if per_core else "")
-    return not errs, ", ".join((f"{label}: {n} wątków", load, f"wynik {sum(r for r, _ in res)} pkt",
+    return not errs, ", ".join(x for x in (f"{label}: {n} wątków", load, f"wynik {sum(r for r, _ in res)} pkt",
                                temp_txt(max(temps) if temps else None),
-                               clk_txt(min(freqs, default=None), max(freqs, default=None), fmax), errs_txt(errs)))
+                               clk_txt(min(freqs, default=None), max(freqs, default=None), fmax), errs_txt(errs)) if x)
 
 
 def test_cpu(sec=20, tick=lambda msg: None, label="Szybki (20 s)"):
@@ -1249,8 +1249,9 @@ DONE:
     ret;
 }
 """
-NV_FIELDS = ("clocks.gr", "clocks.max.gr", "temperature.gpu", "utilization.gpu", "power.draw",
-             "clocks_throttle_reasons.hw_slowdown")
+NV_FIELDS = ("clocks.gr", "clocks.max.gr", "temperature.gpu", "utilization.gpu", "power.draw", "hw_slowdown")
+# nazwa pola dławienia zależy od wersji sterownika; nieznane pole = nvidia-smi nie zwraca nic
+NV_SLOWDOWN = ["clocks_event_reasons.hw_slowdown", "clocks_throttle_reasons.hw_slowdown", None]
 
 
 def nv_smi(out):
@@ -1260,7 +1261,18 @@ def nv_smi(out):
             return float(v)
         except ValueError:
             return v.strip() if v.strip() in ("Active", "Not Active") else None
-    return [dict(zip(NV_FIELDS, map(num, line.split(",")))) for line in out.splitlines() if line.count(",") >= 5]
+    return [dict(zip(NV_FIELDS, map(num, line.split(",")))) for line in out.splitlines() if line.count(",") >= 4]
+
+
+def nv_query():
+    """nv_smi dla wszystkich kart; przy pierwszym wywołaniu szuka nazwy pola dławienia, którą zna sterownik."""
+    while True:
+        last = NV_SLOWDOWN[0]
+        rows = nv_smi(run("nvidia-smi", "--query-gpu=" + ",".join(NV_FIELDS[:5] + ((last,) if last else ())),
+                          "--format=csv,noheader,nounits"))
+        if rows or len(NV_SLOWDOWN) == 1:
+            return rows
+        NV_SLOWDOWN.pop(0)
 
 
 def cuda_burn(q, sec):
@@ -1341,7 +1353,7 @@ def _cuda_burn(q, sec, n=1 << 20, block=256):
     start, samples = time.time(), [[] for _ in cards]
     while time.time() - start < sec and any(t.is_alive() for t in threads):
         time.sleep(1)
-        rows = nv_smi(run("nvidia-smi", "--query-gpu=" + ",".join(NV_FIELDS), "--format=csv,noheader,nounits"))
+        rows = nv_query()
         for s, row in zip(samples, rows):
             s.append(row)
         hot = [r["temperature.gpu"] for r in rows if isinstance(r["temperature.gpu"], float)]
@@ -1361,7 +1373,7 @@ def _cuda_burn(q, sec, n=1 << 20, block=256):
         clk, mx = val("clocks.gr"), val("clocks.max.gr")
         c.update(mhz=(min(clk), max(clk), mx[0] if mx else None) if clk else None,
                  temp=max(val("temperature.gpu"), default=None), util=sum(val("utilization.gpu")) / len(s) if val("utilization.gpu") else None,
-                 moc=max(val("power.draw"), default=None), dlawienie=any(r["clocks_throttle_reasons.hw_slowdown"] == "Active" for r in s))
+                 moc=max(val("power.draw"), default=None), dlawienie=any(r.get("hw_slowdown") == "Active" for r in s))
     return {"karty": cards, "sec": round(time.time() - start)}
 
 
@@ -1378,8 +1390,8 @@ def cuda_verdict(r):
                                  (c.get("przegrzanie") or (c.get("temp") or 0) >= GPU_MAX_TEMP, f"przegrzanie (≥ {GPU_MAX_TEMP} °C)"),
                                  (c.get("dlawienie"), "sprzętowe dławienie taktowania (HW slowdown)")) if bad]
         ok &= not errs
-        parts.append(", ".join((f"urządzenie {c.get('nazwa', 'GPU %d' % c['nr'])}", temp_txt(c.get("temp")),
-                                clk_txt(*(c.get("mhz") or (None, None, None))), errs_txt(errs))))
+        parts.append(", ".join(x for x in (f"urządzenie {c.get('nazwa', 'GPU %d' % c['nr'])}", temp_txt(c.get("temp")),
+                                           clk_txt(*(c.get("mhz") or (None, None, None))), errs_txt(errs)) if x))
     return ok, f"{label}: " + "; ".join(parts)
 
 
