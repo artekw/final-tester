@@ -156,6 +156,11 @@ def test_cpu(sec=20, tick=lambda msg: None, label="Szybki (20 s)"):
     n = os.cpu_count()
     usage, temps, freqs = [], [], []
     psutil.cpu_percent(percpu=True)
+    # temperatura w osobnym wątku: na Windowsie to PowerShell, który pod pełnym obciążeniem startuje sekundami
+    # i zamrażałby okno
+    temp, done = {"t": package_temp()}, threading.Event()
+    threading.Thread(target=lambda: [temp.update(t=package_temp()) for _ in iter(lambda: done.wait(1), True)],
+                     daemon=True).start()
     with mp.Pool(n) as pool:
         res = pool.map_async(burn, [(sec, chain(), i) for i in range(n)])
         end = time.time() + sec
@@ -163,7 +168,7 @@ def test_cpu(sec=20, tick=lambda msg: None, label="Szybki (20 s)"):
             for _ in range(10):
                 tick(None)
                 time.sleep(0.1)
-            pc, t, f = psutil.cpu_percent(percpu=True), package_temp(), psutil.cpu_freq()
+            pc, t, f = psutil.cpu_percent(percpu=True), temp["t"], psutil.cpu_freq()
             if time.time() < end - 1:  # ostatnia sekunda: procesy już kończą
                 usage.append(pc)
                 temps += [t] if t is not None else []
@@ -171,6 +176,7 @@ def test_cpu(sec=20, tick=lambda msg: None, label="Szybki (20 s)"):
             tick(f"obciążenie {sum(pc) / len(pc):.0f}%" + (f", {t} °C" if t is not None else "") +
                  (f", {f.current:.0f} MHz" if f else "") + f", pozostało {max(0, end - time.time()):.0f} s")
         res = res.get()
+    done.set()
     f = psutil.cpu_freq()
     return cpu_stress_verdict(n, res, usage, temps, freqs, f.max if f else None, label)
 
@@ -866,8 +872,8 @@ def package_temp():
     """Zintegrowany Intel nie ma czujnika GPU, ale siedzi w tym samym układzie co CPU: temperatura pakietu."""
     try:
         sens = psutil.sensors_temperatures()
-    except AttributeError:  # Windows
-        return None
+    except AttributeError:  # Windows: psutil nie ma czujników, zostają strefy termiczne ACPI
+        return zone_temp()
     for name in ("coretemp", "k10temp", "zenpower"):
         if sens.get(name):
             return int(max(t.current for t in sens[name]))
