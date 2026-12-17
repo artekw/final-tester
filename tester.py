@@ -1080,9 +1080,10 @@ def gpu_verdict(cards, r, min_fps=GPU_MIN_FPS):
     m = r.get("mhz") or (None, None, None)
     op = {"ok": "OK", "artefakty": "artefakty", "przerwano": "przerwano"}.get(r["operator"], "brak")
     errs += [] if op in ("OK", "brak") else [op]
-    return not errs, ", ".join((f"{label}: urządzenie {r['renderer']}",
-                               f"średnio {r['fps']:.0f} FPS" if r["fps"] is not None else "średnio - FPS",
-                               temp_txt(r.get("temp")), clk_txt(*m), f"ocena operatora: {op}", errs_txt(errs)))
+    return not errs, ", ".join(x for x in (f"{label}: urządzenie {r['renderer']}",
+                               f"średnio {r['fps']:.0f} FPS" if r["fps"] is not None else None,
+                               temp_txt(r.get("temp")), clk_txt(*m),
+                               f"ocena operatora: {op}" if op != "brak" else None, errs_txt(errs)) if x)
 
 
 def in_process(target, args, tick=lambda msg: None):
@@ -1281,7 +1282,7 @@ def _cuda_burn(q, sec, n=1 << 20, block=256):
 
 
 def cuda_verdict(r):
-    """(ok, szczegóły) z wyniku cuda_burn, w tym samym układzie co gpu_verdict (FPS i ocena nie dotyczą)."""
+    """(ok, szczegóły) z wyniku cuda_burn, w układzie gpu_verdict bez FPS i oceny operatora."""
     label = f"Obliczeniowy CUDA ({GPU_STRESS_SEC // 60} min)"
     if "blad" in r:
         return False, f"{label}: {errs_txt([r['blad']])}"
@@ -1293,9 +1294,8 @@ def cuda_verdict(r):
                                  (c.get("przegrzanie") or (c.get("temp") or 0) >= GPU_MAX_TEMP, f"przegrzanie (≥ {GPU_MAX_TEMP} °C)"),
                                  (c.get("dlawienie"), "sprzętowe dławienie taktowania (HW slowdown)")) if bad]
         ok &= not errs
-        parts.append(", ".join((f"urządzenie {c.get('nazwa', 'GPU %d' % c['nr'])}", "FPS nie dotyczy",
-                                temp_txt(c.get("temp")), clk_txt(*(c.get("mhz") or (None, None, None))),
-                                "ocena operatora: nie dotyczy", errs_txt(errs))))
+        parts.append(", ".join((f"urządzenie {c.get('nazwa', 'GPU %d' % c['nr'])}", temp_txt(c.get("temp")),
+                                clk_txt(*(c.get("mhz") or (None, None, None))), errs_txt(errs))))
     return ok, f"{label}: " + "; ".join(parts)
 
 

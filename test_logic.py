@@ -82,7 +82,7 @@ ok, det = tester.cuda_verdict({"karty": [cu], "sec": 120})
 assert ok and "1500–1650 / 1750 MHz" in det and "80 °C" in det, det
 for bad in ({"bledy": 2}, {"iter": 0}, {"temp": 96.0}, {"dlawienie": True}, {"blad": "x"}):
     assert not tester.cuda_verdict({"karty": [{**cu, **bad}], "sec": 120})[0], bad
-assert not tester.cuda_verdict({"blad": "brak sterownika"})[0]
+assert not tester.cuda_verdict({"blad": "brak sterownika"})[0] and "FPS" not in det and "operatora" not in det
 assert "blad" in tester._cuda_burn(None, 1)  # w CI nie ma karty NVIDIA ani libcuda
 import glob, rth_libstdcxx
 assert all(rth_libstdcxx.glibcxx(p) >= 29 for p in glob.glob("/usr/lib/x86_64-linux-gnu/libstdc++.so.6"))
