@@ -918,8 +918,8 @@ def lhm_open():
             c.IsCpuEnabled = c.IsGpuEnabled = True
             c.Open()
             LHM["c"] = c
-        except Exception:
-            pass
+        except Exception as e:  # powód zostaje do diagnozy (test_logic go wypisuje)
+            LHM["err"] = repr(e)
     return LHM["c"]
 
 

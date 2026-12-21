@@ -10,7 +10,7 @@ hw = [("GpuIntel", []), ("Cpu", [("CPU Core #1", 61.5), ("CPU Core #1 Distance t
 assert tester.lhm_pick("Cpu", hw) == 64 and tester.lhm_pick("Gpu", hw) == 71 and tester.lhm_pick("GpuAmd", hw) is None
 assert tester.lhm_pick("Cpu", [("Cpu", [("CPU Core #1", 55.0), ("CPU Core #2", None)])]) == 55
 if tester.WIN:  # biblioteka z lhmlib się ładuje (czujników CPU na maszynie CI może nie być)
-    assert tester.lhm_open() is not None
+    assert tester.lhm_open() is not None, (tester.LHM.get("err"), os.listdir("lhmlib"))
 assert tester.judge_disks([{"Stan": "Healthy", "Wear": 3, "Bledy": 0}])[0]
 assert not tester.judge_disks([{"Stan": "Healthy", "Wear": tester.MAX_DISK_WEAR}])[0]
 assert not tester.judge_disks([{"Stan": "Warning"}])[0] and not tester.judge_disks([])[0]
