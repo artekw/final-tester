@@ -51,9 +51,12 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/v')
         run: gh release create "${{ github.ref_name }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --latest --generate-notes
       - if: github.ref == 'refs/heads/main'
-        run: gh release create "build-${{ github.run_number }}" FinalTester/FinalTester.exe FinalTester-linux/FinalTester-linux -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --prerelease --latest=false --generate-notes
+        run: |
+          mv FinalTester/FinalTester.exe FinalTester/FinalTester-build-${{ github.run_number }}.exe
+          mv FinalTester-linux/FinalTester-linux FinalTester-linux/FinalTester-linux-build-${{ github.run_number }}
+          gh release create "build-${{ github.run_number }}" FinalTester/FinalTester-build-${{ github.run_number }}.exe FinalTester-linux/FinalTester-linux-build-${{ github.run_number }} -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Build ${{ github.run_number }}" --prerelease --latest=false --generate-notes
       - if: github.ref == 'refs/heads/testing'
         run: |
-          mv FinalTester/FinalTester.exe FinalTester/FinalTester-testing.exe
-          mv FinalTester-linux/FinalTester-linux FinalTester-linux/FinalTester-linux-testing
-          gh release create "testing-${{ github.run_number }}" FinalTester/FinalTester-testing.exe FinalTester-linux/FinalTester-linux-testing -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Testing ${{ github.run_number }}" --prerelease --latest=false --notes "Wersja testowa z gałęzi testing."
+          mv FinalTester/FinalTester.exe FinalTester/FinalTester-testing-${{ github.run_number }}.exe
+          mv FinalTester-linux/FinalTester-linux FinalTester-linux/FinalTester-linux-testing-${{ github.run_number }}
+          gh release create "testing-${{ github.run_number }}" FinalTester/FinalTester-testing-${{ github.run_number }}.exe FinalTester-linux/FinalTester-linux-testing-${{ github.run_number }} -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Testing ${{ github.run_number }}" --prerelease --latest=false --notes "Wersja testowa z gałęzi testing."
