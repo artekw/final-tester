@@ -897,9 +897,33 @@ def lhm_open():
     """Windows: LibreHardwareMonitorLib (.NET Framework, przez pythonnet) z folderu lhmlib, Computer z CPU i GPU.
     Temperatury CPU wymagają admina i sterownika PawnIO; bez nich LHM i tak czyta karty NVIDIA/AMD. None, gdy
     biblioteki nie da się załadować."""
+    with LHM_LOCK:  # pierwsze otwarcie (z instalacją PawnIO) trwa sekundy, a wołają je różne wątki
+        return _lhm_open()
+
+
+def pawnio_install():
+    """Instaluje dołączony PawnIO (sterownik dla temperatur CPU w LHM), gdy go brak. Wymaga admina (exe ma
+    --uac-admin); bez admina albo bez instalatora (uruchomienie z .py) nic nie robi."""
+    import winreg
+    try:  # instalator PawnIO zakłada ten klucz (i odmawia ponownej instalacji)
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                       r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"))
+        return
+    except OSError:
+        pass
+    setup = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "PawnIO_setup.exe")
+    if os.path.isfile(setup) and ctypes.windll.shell32.IsUserAnAdmin():
+        run(setup, "-install", "-silent")
+
+
+LHM_LOCK = threading.Lock()
+
+
+def _lhm_open():
     if "c" not in LHM:
         LHM["c"] = None
         try:
+            pawnio_install()
             import clr
             from System import AppDomain, ResolveEventHandler
             from System.Reflection import Assembly, AssemblyName
@@ -1816,4 +1840,6 @@ class App:
 
 if __name__ == "__main__":
     mp.freeze_support()
+    if WIN:  # LHM (i ew. instalacja PawnIO) w tle od startu, zanim test poprosi o temperaturę
+        threading.Thread(target=lhm_open, daemon=True).start()
     App().root.mainloop()
