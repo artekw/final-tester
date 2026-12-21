@@ -872,8 +872,8 @@ def package_temp():
     """Zintegrowany Intel nie ma czujnika GPU, ale siedzi w tym samym układzie co CPU: temperatura pakietu."""
     try:
         sens = psutil.sensors_temperatures()
-    except AttributeError:  # Windows: psutil nie ma czujników, zostają strefy termiczne ACPI
-        return zone_temp()
+    except AttributeError:  # Windows: psutil nie ma czujników; LibreHardwareMonitor, a bez niego strefy ACPI
+        return lhm_temp("Cpu") or zone_temp()
     for name in ("coretemp", "k10temp", "zenpower"):
         if sens.get(name):
             return int(max(t.current for t in sens[name]))
@@ -888,6 +888,69 @@ def zone_temp():
                             "% Temperature").split() if v.isdigit()]
     k = [t - 273 for t in k if 273 < t < 400]  # kelwiny; 0 albo bzdury z niektórych BIOS-ów pomijamy
     return max(k) if k else None
+
+
+LHM = {}
+
+
+def lhm_open():
+    """Windows: LibreHardwareMonitorLib (.NET Framework, przez pythonnet) z folderu lhmlib, Computer z CPU i GPU.
+    Temperatury CPU wymagają admina i sterownika PawnIO; bez nich LHM i tak czyta karty NVIDIA/AMD. None, gdy
+    biblioteki nie da się załadować."""
+    if "c" not in LHM:
+        LHM["c"] = None
+        try:
+            import clr
+            from System import AppDomain, ResolveEventHandler
+            from System.Reflection import Assembly, AssemblyName
+            d = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))), "lhmlib")
+
+            # bez app.config nie ma przekierowań wersji: zależności ładujemy z lhmlib po samej nazwie
+            def resolve(_, a):
+                f = os.path.join(d, AssemblyName(a.Name).Name + ".dll")
+                return Assembly.LoadFrom(f) if os.path.isfile(f) else None
+
+            LHM["resolve"] = ResolveEventHandler(resolve)
+            AppDomain.CurrentDomain.AssemblyResolve += LHM["resolve"]
+            clr.AddReference(os.path.join(d, "LibreHardwareMonitorLib.dll"))
+            from LibreHardwareMonitor.Hardware import Computer
+            c = Computer()
+            c.IsCpuEnabled = c.IsGpuEnabled = True
+            c.Open()
+            LHM["c"] = c
+        except Exception:
+            pass
+    return LHM["c"]
+
+
+def lhm_pick(kind, hw):
+    """Temperatura °C z [(typ sprzętu, [(nazwa czujnika, wartość)])]: pierwszy pasujący sprzęt z odczytem.
+    Najpierw czujnik główny (CPU Package, Tctl/Tdie, GPU Core), inaczej najwyższy. „Distance to TjMax” to
+    zapas do dławienia, nie temperatura."""
+    for typ, sens in hw:
+        t = {n: v for n, v in sens if v is not None and 0 < v < 150 and "Distance" not in n}
+        if typ.startswith(kind) and t:
+            main = next((n for n in ("CPU Package", "Core (Tctl/Tdie)", "Core (Tctl)", "GPU Core") if n in t), None)
+            return round(t[main] if main else max(t.values()))
+    return None
+
+
+def lhm_temp(kind):
+    """kind: początek nazwy HardwareType LHM: "Cpu", "Gpu", "GpuNvidia", "GpuAmd", "GpuIntel". None = brak."""
+    c = lhm_open()
+    if not c:
+        return None
+    try:
+        from LibreHardwareMonitor.Hardware import SensorType
+        hw = []
+        for h in c.Hardware:
+            if str(h.HardwareType).startswith(kind):
+                h.Update()
+                hw.append((str(h.HardwareType), [(s.Name, s.Value) for s in h.Sensors
+                                                 if s.SensorType == SensorType.Temperature]))
+        return lhm_pick(kind, hw)
+    except Exception:
+        return None
 
 
 class AdapterInfo(ctypes.Structure):  # adl_structures.h, wersja Windows
@@ -1086,10 +1149,22 @@ def _gpu_render(sec, heavy=False, grid=7):
     live = fps = op = None
     # czujniki w osobnym wątku: nvidia-smi na Windowsie trwa setki ms i szarpało animacją co sekundę.
     # Na Windowsie tylko nvidia-smi, więc gdy rysuje inna karta (hybryda z Intelem), jej dane byłyby mylące.
-    # Windows: NVIDIA przez nvidia-smi, AMD przez ADL, reszta (Intel) tylko temperatura ze stref termicznych ACPI
+    # Windows: taktowanie NVIDIA przez NVML/nvidia-smi, AMD przez ADL; temperatura z LibreHardwareMonitor (karta,
+    # która rysuje), a bez niego jak dotąd: NVML, ADL, a dla Intela temperatura CPU (ten sam układ)
     ren = info["renderer"].lower()
-    read = gpu_sensors if not WIN or "nvidia" in ren else (lambda: (lambda c, m, t: (c, m, t if t is not None else zone_temp()))(*adl_sensors())) \
-        if "amd" in ren or "radeon" in ren else lambda: (None, None, zone_temp())
+    nv, amd = "nvidia" in ren, "amd" in ren or "radeon" in ren
+
+    def read():
+        if not WIN:
+            return gpu_sensors()
+        if nv:
+            c, m, t = gpu_sensors()
+            return c, m, lhm_temp("GpuNvidia") or t
+        if amd:
+            c, m, t = adl_sensors()
+            return c, m, lhm_temp("GpuAmd") or t or zone_temp()
+        return None, None, lhm_temp("GpuIntel") or package_temp()
+
     sens, stop = {"v": read()}, threading.Event()
 
     def poll():
