@@ -4,8 +4,28 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:  # buildy beta po kolei, żeby dwa nie dostały tego samego numeru
+  group: ${{ github.ref == 'refs/heads/beta' && 'beta' || github.run_id }}
 jobs:
+  numer:  # numer wersji: beta ma własny licznik od 1, reszta numer buildu
+    runs-on: ubuntu-latest
+    outputs:
+      n: ${{ steps.n.outputs.n }}
+    steps:
+      - id: n
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=${{ github.run_number }}
+          if [ "$GITHUB_REF" = refs/heads/beta ]; then
+            # beta-111 i beta-112 powstały przed wprowadzeniem licznika
+            tagi=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/beta-" -q '.[].ref')
+            n=$(echo "$tagi" | sed -n 's|^refs/tags/beta-\([0-9]\+\)$|\1|p' | { grep -vxE '11[12]' || true; } | sort -n | tail -1)
+            n=$((${n:-0} + 1))
+          fi
+          echo "n=$n" >> "$GITHUB_OUTPUT"
   build:
+    needs: numer
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +39,7 @@ jobs:
           echo "1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032  PawnIO_setup.exe" | sha256sum -c
         shell: bash
       - run: python test_logic.py
-      - run: echo "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}" > version.txt
+      - run: echo "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.ref == 'refs/heads/beta' && format('beta-{0}', needs.numer.outputs.n)) || format('build-{0}', github.run_number) }}" > version.txt
         shell: bash  # PowerShell zapisałby UTF-16
       - run: pyinstaller --onefile --windowed --uac-admin --add-data "lhmlib;lhmlib" --add-data "PawnIO_setup.exe;." --add-data "audioLR.wav;." --add-data "version.txt;." --add-data "icons;icons" --add-data "fonts;fonts" --icon icons/app.ico --name FinalTester tester.py
       - uses: actions/upload-artifact@v4
@@ -27,6 +47,7 @@ jobs:
           name: FinalTester
           path: dist/FinalTester.exe
   build-linux:
+    needs: numer
     runs-on: ubuntu-22.04  # starsza glibc = plik działa też na starszych dystrybucjach
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +57,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libportaudio2  # sounddevice na Linuksie nie ma własnej PortAudio
       - run: pip install -r requirements.txt pyinstaller
       - run: python test_logic.py
-      - run: echo "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}" > version.txt
+      - run: echo "${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || (github.ref == 'refs/heads/beta' && format('beta-{0}', needs.numer.outputs.n)) || format('build-{0}', github.run_number) }}" > version.txt
         shell: bash  # PowerShell zapisałby UTF-16
       - run: pyinstaller --onefile --windowed --add-binary "/usr/lib/x86_64-linux-gnu/libportaudio.so.2:." --add-data "audioLR.wav:." --add-data "version.txt:." --add-data "icons:icons" --add-data "fonts:fonts" --runtime-hook rth_libstdcxx.py --name FinalTester tester.py
       - uses: actions/upload-artifact@v4
@@ -44,7 +65,7 @@ jobs:
           name: FinalTester-linux
           path: dist/FinalTester
   release:  # jedno wydanie z obydwoma plikami naraz (bez dokładania pliku do istniejącego wydania)
-    needs: [build, build-linux]
+    needs: [numer, build, build-linux]
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing' || github.ref == 'refs/heads/beta'
     runs-on: ubuntu-latest
     env:
@@ -66,6 +87,6 @@ jobs:
           gh release create "testing-${{ github.run_number }}" FinalTester/FinalTester-testing-${{ github.run_number }}.exe FinalTester-linux/FinalTester-linux-testing-${{ github.run_number }} -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Testing ${{ github.run_number }}" --prerelease --latest=false --notes "Wersja testowa z gałęzi testing."
       - if: github.ref == 'refs/heads/beta'
         run: |
-          mv FinalTester/FinalTester.exe FinalTester/FinalTester-beta-${{ github.run_number }}.exe
-          mv FinalTester-linux/FinalTester-linux FinalTester-linux/FinalTester-linux-beta-${{ github.run_number }}
-          gh release create "beta-${{ github.run_number }}" FinalTester/FinalTester-beta-${{ github.run_number }}.exe FinalTester-linux/FinalTester-linux-beta-${{ github.run_number }} -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Beta ${{ github.run_number }}" --prerelease --latest=false --notes "Wersja beta z gałęzi beta."
+          mv FinalTester/FinalTester.exe FinalTester/FinalTester-beta-${{ needs.numer.outputs.n }}.exe
+          mv FinalTester-linux/FinalTester-linux FinalTester-linux/FinalTester-linux-beta-${{ needs.numer.outputs.n }}
+          gh release create "beta-${{ needs.numer.outputs.n }}" FinalTester/FinalTester-beta-${{ needs.numer.outputs.n }}.exe FinalTester-linux/FinalTester-linux-beta-${{ needs.numer.outputs.n }} -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Beta ${{ needs.numer.outputs.n }}" --prerelease --latest=false --notes "Wersja beta z gałęzi beta."
