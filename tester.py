@@ -38,6 +38,71 @@ def sysfs(path):
         return ""
 
 
+def edid_timings(e):
+    """(szerokość, wysokość, Hz) z bloku podstawowego i rozszerzeń; pierwszy wpis = tryb natywny."""
+    dtds, out = [e[i:i + 18] for i in range(54, 126, 18)], []
+    for x in (e[i:i + 128] for i in range(128, len(e) - 127, 128)):
+        if x[0] == 0x02 and x[2] >= 4:  # CTA-861
+            dtds += [x[i:i + 18] for i in range(x[2], 110, 18)]
+        elif x[0] == 0x70:  # DisplayID: tu matryce 120 Hz+ często mają swój najszybszy tryb
+            i, end = 5, min(5 + x[2], 127)
+            while i + 3 <= end and x[i + 2]:
+                unit = {0x03: 10000, 0x22: 1000}.get(x[i])  # Type I (v1.x) / Type VII (v2.0)
+                for j in range(i + 3, min(i + 3 + x[i + 2], end) - 19, 20) if unit else ():
+                    le = lambda o, n=2: int.from_bytes(x[j + o:j + o + n], "little") + 1
+                    out.append((le(4), le(12), le(0, 3) * unit / ((le(4) + le(6)) * (le(12) + le(14)))))
+                i += 3 + x[i + 2]
+    base = []
+    for d in dtds:
+        w, h = d[2] | (d[4] & 0xF0) << 4, d[5] | (d[7] & 0xF0) << 4
+        if (d[0] or d[1]) and w and h:
+            total = (w + (d[3] | (d[4] & 0x0F) << 8)) * (h + (d[6] | (d[7] & 0x0F) << 8))
+            base.append((w, h, (d[0] | d[1] << 8) * 10000 / total))
+    return base + out
+
+
+def panel_txt(e):
+    """'AUO B156HAN02.1, 15.5", 1920x1080, 60 Hz' z surowego EDID; None, gdy to nie EDID."""
+    if len(e) < 128 or e[:8] != b"\0\xff\xff\xff\xff\xff\xff\0":
+        return None
+    v = e[8] << 8 | e[9]
+    vendor = "".join(chr(64 + (v >> s & 31)) for s in (10, 5, 0))
+    # model: nazwa (FC), a matryce laptopów zwykle mają go w tekście (FE), czasem obok śmieci lub nazwy producenta
+    txt = {t: [m.decode().strip() for i in range(54, 126, 18) if e[i:i + 3] == b"\0\0\0" and e[i + 3] == t
+               for m in re.findall(rb"[ -~]{5,}", e[i + 5:i + 18]) if re.search(rb"\d", m)] for t in (0xFC, 0xFE)}
+    model = (txt[0xFC] or txt[0xFE] or [f"{e[11]:02X}{e[10]:02X}"])[-1]
+    out = [model if model.startswith(vendor) else f"{vendor} {model}"]
+    if e[21] and e[22]:  # rozmiar w pełnych cm, więc przekątna z dokładnością do ok. 0,3"
+        out.append(f'{math.hypot(e[21], e[22]) / 2.54:.1f}"')
+    modes = edid_timings(e)
+    if modes:
+        w, h = modes[0][:2]
+        out.append(f"{w}x{h}, {max(m[2] for m in modes if m[:2] == (w, h)):.0f} Hz")
+    return ", ".join(out)
+
+
+def panels(edids):
+    return "; ".join(dict.fromkeys(filter(None, map(panel_txt, edids)))) or "?"
+
+
+def linux_edids():
+    out = []
+    for p in sorted(glob.glob("/sys/class/drm/card*-*/edid")):
+        if re.search(r"-(eDP|LVDS|DSI)-", p):  # tylko wbudowane, bez monitorów zewnętrznych
+            try:
+                with open(p, "rb") as f:
+                    out.append(f.read())
+            except OSError:
+                pass
+    return out
+
+
+# EDID wbudowanych matryc jako hex, po przecinku: LVDS (6), eDP (11), UDI (13), Internal (0x80000000)
+EDID_PS = ("((gcim -Namespace root/wmi WmiMonitorConnectionParams -EA 0 | ? { $_.VideoOutputTechnology -in 6,11,13,2147483648 }"
+           " | % { ((gp ('HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\' + ($_.InstanceName -replace '_\\d+$') + '\\Device Parameters')"
+           " -EA 0).EDID | % { '{0:x2}' -f $_ }) -join '' }) -join ',')")
+
+
 def sysinfo():
     if not WIN:
         dmi = lambda k: sysfs(f"/sys/class/dmi/id/{k}") or "?"
@@ -45,13 +110,16 @@ def sysinfo():
         osr = re.search(r'^PRETTY_NAME="?([^"\n]+)', sysfs("/etc/os-release"), re.M)
         return {"Producent": dmi("sys_vendor"), "Model": dmi("product_name"),
                 "Nr seryjny": dmi("product_serial"),  # czytelny tylko dla roota
-                "Procesor": cpu.group(1) if cpu else "?", "System": osr.group(1) if osr else "Linux"}
+                "Procesor": cpu.group(1) if cpu else "?", "Matryca": panels(linux_edids()),
+                "System": osr.group(1) if osr else "Linux"}
     raw = ps("[pscustomobject]@{Producent=(gcim Win32_ComputerSystem).Manufacturer;"
              "Model=(gcim Win32_ComputerSystem).Model;'Nr seryjny'=(gcim Win32_BIOS).SerialNumber;"
-             "Procesor=(gcim Win32_Processor).Name -join ', ';System=(gcim Win32_OperatingSystem).Caption}"
+             "Procesor=(gcim Win32_Processor).Name -join ', ';Matryca=" + EDID_PS + ";System=(gcim Win32_OperatingSystem).Caption}"
              " | ConvertTo-Json")
     try:
-        return json.loads(raw)
+        info = json.loads(raw)
+        info["Matryca"] = panels(map(bytes.fromhex, (info["Matryca"] or "").split(",")))
+        return info
     except ValueError:
         return {"System": sys.platform}
 

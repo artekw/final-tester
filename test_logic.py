@@ -5,6 +5,20 @@ import tester
 assert tester.parse_battery("<DesignCapacity>50000</DesignCapacity><FullChargeCapacity>41000</FullChargeCapacity>"
                             "<CycleCount>312</CycleCount>") == (50000, 41000, [312])
 assert os.path.isfile(tester.AUDIO)
+# EDID: 1920x1080 60 Hz (138,5 MHz, 2080x1111), model w tekście FE; w DisplayID ten sam tryb 144 Hz
+dtd = bytes.fromhex("1a3680a070381f403020350058c210000018")
+edid = bytearray(b"\0\xff\xff\xff\xff\xff\xff\0" + bytes.fromhex("06afed21") + bytes(116))
+edid[21:23], edid[54:72] = (34, 19), dtd
+edid[72:90], edid[90:108] = b"\0\0\0\xfe\0AUO\n" + b" " * 9, b"\0\0\0\xfe\0B156HAN02.1 \n"
+assert tester.panel_txt(bytes(edid)) == 'AUO B156HAN02.1, 15.3", 1920x1080, 60 Hz', tester.panel_txt(bytes(edid))
+n2 = lambda v: (v - 1).to_bytes(2, "little")
+t7 = (332771 - 1).to_bytes(3, "little") + b"\0" + n2(1920) + n2(160) + bytes(4) + n2(1080) + n2(31) + bytes(4)
+did = (bytes([0x70, 0x20, 23, 0, 0, 0x22, 0, 20]) + t7).ljust(128, b"\0")
+assert tester.panel_txt(bytes(edid) + did).endswith("1920x1080, 144 Hz")
+t1 = (33277 - 1).to_bytes(3, "little") + t7[3:]
+assert tester.panel_txt(bytes(edid) + did[:5] + b"\x03" + did[6:8] + t1 + did[28:]).endswith("144 Hz")
+assert tester.panels([b"", bytes(edid), bytes(edid)]).count("AUO") == 1 and tester.panels([b""]) == "?"
+assert tester.sysinfo()["Matryca"]
 hw = [("GpuIntel", []), ("Cpu", [("CPU Core #1", 61.5), ("CPU Core #1 Distance to TjMax", 38.0), ("CPU Package", 64.2)]),
       ("GpuNvidia", [("GPU Hot Spot", 80.0), ("GPU Core", 71.0)])]
 assert tester.lhm_pick("Cpu", hw) == 64 and tester.lhm_pick("Gpu", hw) == 71 and tester.lhm_pick("GpuAmd", hw) is None
