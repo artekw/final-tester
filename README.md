@@ -52,6 +52,6 @@ Program nie wymaga instalacji. Wystarczy skopiować go na pendrive i uruchomić 
 ## Raport
 
 Raporty trafiają do folderu **„FinalTester Raporty”** obok programu. Nazwa pliku zawiera numer naprawy (albo numer seryjny laptopa) i datę.
-W raporcie są dane laptopa, wynik każdego testu ze szczegółami i ogólny werdykt: **POZYTYWNY** albo **NEGATYWNY**. Pominięty test nie psuje wyniku.
+W raporcie są dane laptopa (także model, przekątna, rozdzielczość i częstotliwość odświeżania matrycy odczytane z EDID), wynik każdego testu ze szczegółami i ogólny werdykt: **POZYTYWNY** albo **NEGATYWNY**. Pominięty test nie psuje wyniku.
 
 Program nie zostawia na laptopie żadnych plików z testów.
